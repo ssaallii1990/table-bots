@@ -40,6 +40,21 @@ class Mesh(cap: Int = 4096) {
             for (k in arrayOf(p(i, j), p(i + 1, j + 1), p(i + 1, j), p(i, j), p(i, j + 1), p(i + 1, j + 1))) v(x + k[0] * r, y + k[1] * r, z + k[2] * r, k[0], k[1], k[2], c, a)
         }
     }
+    /** Smooth egg shape with its own radius each way: the robots are made of these. [front] draws only the +z half. */
+    fun egg(x: Float, y: Float, z: Float, rx: Float, ry: Float, rz: Float, c: Int, seg: Int = 12, front: Boolean = false) {
+        val b = if (front) FRONTS[seg] else BALLS[seg]; var i = 0
+        while (i < b.size) {
+            val nx = b[i] / rx; val ny = b[i + 1] / ry; val nz = b[i + 2] / rz; val l = 1 / sqrt(nx * nx + ny * ny + nz * nz)
+            v(x + b[i] * rx, y + b[i + 1] * ry, z + b[i + 2] * rz, nx * l, ny * l, nz * l, c, 1f); i += 3
+        }
+    }
+    /** A smooth oval sticker, [w] by [h], on the front of an egg. */
+    fun patch(x: Float, y: Float, z: Float, rx: Float, ry: Float, rz: Float, dy: Float, w: Float, h: Float, c: Int) {
+        fun p(r: Int, k: Int) { val a = CIRCLE[k % 24 * 2] * w * r / 3; val b = dy + CIRCLE[k % 24 * 2 + 1] * h * r / 3
+            val e = rz * sqrt(max(0f, 1 - (a / rx) * (a / rx) - (b / ry) * (b / ry))); val nx = a / (rx * rx); val ny = b / (ry * ry); val nz = e / (rz * rz); val l = 1 / sqrt(nx * nx + ny * ny + nz * nz)
+            v(x + a + nx * l * .012f, y + b + ny * l * .012f, z + e + nz * l * .012f, nx * l, ny * l, nz * l, c, 1f) }
+        for (r in 0 until 3) for (k in 0 until 24) { p(r, k); p(r + 1, k); p(r + 1, k + 1); if (r > 0) { p(r, k); p(r + 1, k + 1); p(r, k + 1) } }
+    }
     /** Cylinder or cone along z. */
     fun tube(x: Float, y: Float, z: Float, r0: Float, r1: Float, len: Float, c: Int, seg: Int = 10) {
         for (j in 0 until seg) {
@@ -54,7 +69,21 @@ class Mesh(cap: Int = 4096) {
         for (j in 0 until seg) { val p = 2 * PI.toFloat() * j / seg; val q = 2 * PI.toFloat() * (j + 1) / seg
             v(x, y, z, 0f, 1f, 0f, c, a); v(x + cos(q) * r, y, z + sin(q) * r, 0f, 1f, 0f, c, a); v(x + cos(p) * r, y, z + sin(p) * r, 0f, 1f, 0f, c, a) }
     }
-    companion object { private val ORDER = intArrayOf(0, 1, 2, 0, 2, 3) }
+    companion object {
+        private val ORDER = intArrayOf(0, 1, 2, 0, 2, 3)
+        private val CIRCLE = FloatArray(48) { val a = 2 * PI.toFloat() * (it / 2) / 24; if (it % 2 == 0) cos(a) else sin(a) }
+        /** Unit balls worked out once, because the robots use hundreds of thousands of points a second. */
+        private val BALLS = Array(25) { ballOf(it, false) }
+        private val FRONTS = Array(25) { ballOf(it, true) }
+        private fun ballOf(seg: Int, front: Boolean): FloatArray {
+            if (seg < 4) return FloatArray(0)
+            val out = ArrayList<Float>(); val rows = seg / 2
+            fun p(u: Int, w: Int): FloatArray { val t = PI.toFloat() * u / rows; val f = 2 * PI.toFloat() * w / seg; return floatArrayOf(sin(t) * cos(f), cos(t), sin(t) * sin(f)) }
+            fun tri(vararg q: FloatArray) { if (!front || q.sumOf { it[2].toDouble() } > .01) q.forEach { a -> a.forEach { out += it } } }
+            for (i in 0 until rows) for (j in 0 until seg) { if (i < rows - 1) tri(p(i, j), p(i + 1, j + 1), p(i + 1, j)); if (i > 0) tri(p(i, j), p(i, j + 1), p(i + 1, j + 1)) }
+            return out.toFloatArray()
+        }
+    }
 }
 
 object Scene {
@@ -150,6 +179,7 @@ object Scene {
             val yaw = atan2(s.v.x, s.v.z)
             when (s.gun) {
                 Gun.METEOR -> { m.at(s.p.x, s.p.y, s.p.z, yaw, s.t * 9); m.tube(0f, 0f, 0f, .08f, .08f, .5f, 0xe8372c); m.ball(0f, 0f, .3f, .14f + .05f * sin(time * 30), 0xfff27a, 1f, 6) }
+                Gun.TELEPORT -> { m.at(s.p.x, s.p.y, s.p.z, time * 8); m.egg(0f, 0f, 0f, .24f, .24f, .24f, 0x9ff3ff); m.box(0f, 0f, 0f, .7f, .06f, .7f, 0x7a35c9) }
                 Gun.PARTY -> { m.at(s.p.x, s.p.y, s.p.z, yaw, s.t * 9); m.ball(0f, 0f, 0f, .27f, 0xff5fa8); m.box(0f, 0f, 0f, .5f, .12f, .12f, 0xffc92b); m.box(0f, 0f, 0f, .12f, .5f, .12f, 0x27b3c4) }
                 Gun.ROCKET -> { m.at(s.p.x, s.p.y, s.p.z, yaw, -atan2(s.v.y, hypot(s.v.x, s.v.z))); m.tube(0f, 0f, 0f, .14f, .14f, .5f, 0xf4f1ea); m.tube(0f, 0f, .37f, .14f, 0f, .25f, 0xe8372c); m.ball(0f, 0f, -.32f, .1f + .05f * sin(time * 40), 0xffb52e, 1f, 6) }
                 Gun.BOMB -> { m.at(s.p.x, s.p.y, s.p.z, yaw, s.t * 8); m.ball(0f, 0f, 0f, .26f, 0x24222e); m.box(0f, .28f, 0f, .12f, .12f, .12f, 0xffc92b) }
@@ -159,12 +189,17 @@ object Scene {
         }
         m.at()
         for (d in g.rain) if (d.gun == Gun.PARTY) m.ball(d.p.x, d.p.y, d.p.z, .17f, 0xff5fa8, 1f, 8) else if (d.wait <= 0) { m.ball(d.p.x, d.p.y, d.p.z, .34f, 0x5a3a2a, 1f, 8); for (k in 1..4) m.ball(d.p.x - d.v.x * k * .025f, d.p.y - d.v.y * k * .025f, d.p.z - d.v.z * k * .025f, .34f - k * .06f, if (k < 3) 0xff7f2a else 0xffc92b, .9f - k * .15f, 6) }
+        m.at()
+        for (b in g.bots) if (!b.dead && (inside == null || b !== g.bot)) {
+            if (b.frozen) for (k in 0..5) m.box(b.p.x + cos(k * 1.05f) * .5f * b.size, b.showY + .35f * b.size, b.p.z + sin(k * 1.05f) * .5f * b.size, .22f * b.size, (.5f + k % 3 * .2f) * b.size, .22f * b.size, 0xbdf1ff)
+            if (b.shield) m.ball(b.p.x, b.showY + .7f * b.size, b.p.z, .95f * b.size, 0x7de3ff, .28f, 16)
+        }
         for (b in g.bits) { m.at(b.p.x, b.p.y, b.p.z, b.t * 6, b.t * 8, (3 - b.t * 1.5f).coerceIn(0f, 1f)); m.box(0f, 0f, 0f, .2f, .2f, .2f, b.color) }
         m.at()
         for (b in g.blasts) { val r = b.r * sqrt(b.t) * .9f; m.ball(b.p.x, b.p.y, b.p.z, r * .7f, 0xfff0a0, 1 - b.t, 14); m.ball(b.p.x, b.p.y, b.p.z, r, 0xff9d2a, (1 - b.t) * .7f, 14) }
         g.ray?.let { r ->
             val dx = r.b.x - r.a.x; val dy = r.b.y - r.a.y; val dz = r.b.z - r.a.z; val flat = hypot(dx, dz); val l = sqrt(flat * flat + dy * dy)
-            if (r.gun == Gun.LASER) { m.at((r.a.x + r.b.x) / 2, (r.a.y + r.b.y) / 2, (r.a.z + r.b.z) / 2, atan2(dx, dz), -atan2(dy, flat)); val w = .09f * (1 - r.t / .6f) + .01f; m.tube(0f, 0f, 0f, w, w, l, 0xff3b5c); m.tube(0f, 0f, 0f, w * .4f, w * .4f, l + .02f, 0xffffff) }
+            if (r.gun != Gun.PUNCH) { m.at((r.a.x + r.b.x) / 2, (r.a.y + r.b.y) / 2, (r.a.z + r.b.z) / 2, atan2(dx, dz), -atan2(dy, flat)); val w = .09f * (1 - r.t / .6f) + .01f; m.tube(0f, 0f, 0f, w, w, l, if (r.gun == Gun.FREEZE) 0x7de3ff else 0xff3b5c); m.tube(0f, 0f, 0f, w * .4f, w * .4f, l + .02f, 0xffffff) }
             else { val k = sin((r.t / .6f).coerceIn(0f, 1f) * PI.toFloat()); m.at(r.a.x + dx * k, r.a.y, r.a.z + dz * k, atan2(dx, dz), 0f, l / 1.6f); m.ball(0f, 0f, 0f, .32f, 0xe8372c, 1f, 12); m.box(0f, 0f, -.32f, .3f, .3f, .2f, 0xf4f1ea); m.box(-.24f, .14f, 0f, .16f, .16f, .26f, 0xe8372c) }
             m.at()
         }
@@ -172,18 +207,52 @@ object Scene {
             for (i in -6..6) m.ball(b.by.p.x + cos(a0 + i * .11f) * r, b.by.p.y + .7f, b.by.p.z + sin(a0 + i * .11f) * r, .11f, 0x7de3ff, .9f, 6) } }
     }
 
-    private fun robot(m: Mesh, b: Bot, time: Float, active: Boolean) {
-        val c = if (b.boss) Game.BOSS_COLOR else Game.TEAM_COLOR[b.team]; val d = 0x34323f; val w = 0xf4f1ea
-        val y = (if (b.fall > 0) b.p.y else b.showY) + if (active && b.ground) abs(sin(b.step)) * .07f else 0f
+    /** A cuddly robot: big head, big eyes, small feet. Its face shows how it feels. */
+    internal fun robot(m: Mesh, b: Bot, time: Float, active: Boolean) {
+        val c = if (b.boss) Game.BOSS_COLOR else Game.TEAM_COLOR[b.team]
+        val pale = 0xfff6e8; val dark = 0x262338; val glow = if (b.boss) 0xffe45c else 0x9ff3ff; val pink = 0xff8fa8
+        val beat = (b.name.hashCode() and 1023) / 100f // so they do not all blink together
+        val flying = !b.ground; val sad = !flying && b.hp * 3 < b.maxHp
+        val y = (if (b.fall > 0) b.p.y else b.showY) + if (active && b.ground) abs(sin(b.step)) * .09f else 0f
         val sc = max(.05f, 1 - b.fall * .75f) * b.size; val tilt = b.fall * 5 + if (b.ground) 0f else (b.v.y * .03f).coerceIn(-.3f, .3f)
-        m.at(b.p.x, y, b.p.z, b.yaw, tilt, sc)
-        for (s in arrayOf(-1f, 1f)) { m.box(s * .27f, .12f, 0f, .2f, .24f, .62f, d); m.box(s * .27f, .12f, 0f, .21f, .1f, .4f, 0x5b5870) }
-        m.box(0f, .5f, 0f, .66f, .5f, .46f, c); m.box(0f, .52f, .24f, .36f, .22f, .04f, w); m.box(-.09f, .52f, .27f, .08f, .08f, .02f, 0xffc92b); m.box(.09f, .52f, .27f, .08f, .08f, .02f, 0x35b566)
-        m.box(-.43f, .5f, 0f, .14f, .42f, .18f, d); m.box(.43f, .66f, .1f, .14f, .18f, .42f, d); m.tube(.43f, .66f, .42f, .1f, .13f, .34f, w)
-        m.at(b.p.x, y, b.p.z, b.yaw + if (b.ground) sin(time * 1.1f + b.p.x) * .2f else 0f, tilt, sc)
-        m.box(0f, .98f, 0f, .6f, .42f, .46f, c); m.box(0f, .99f, .235f, .48f, .24f, .04f, d)
-        for (s in arrayOf(-1f, 1f)) m.box(s * .12f, 1f, .262f, .13f, .13f, .02f, 0xfff27a)
-        if (b.boss) for (s in arrayOf(-1f, 1f)) { m.box(s * .34f, 1.25f, 0f, .12f, .3f, .12f, 0xffc92b); m.box(s * .12f, 1.09f, .27f, .17f, .05f, .03f, 0xe8372c); m.box(s * .12f, .9f, .265f, .08f, .06f, .03f, w) }
-        m.box(0f, 1.28f, 0f, .04f, .2f, .04f, d); m.ball(0f, 1.42f, 0f, .07f, 0xfff27a, 1f, 6)
+        val sway = if (active) sin(b.step) * .12f else 0f; val breathe = 1 + .02f * sin(time * 2.6f + beat)
+
+        m.at(b.p.x, y, b.p.z, b.yaw + sway, tilt, sc)
+        val stride = if (active) sin(b.step) * .09f else 0f
+        for (s in arrayOf(-1f, 1f)) m.egg(s * .17f, .1f, .05f + s * stride, .15f, .11f, .2f, dark, 10)
+        m.egg(0f, .38f, 0f, .32f * breathe, .28f, .27f * breathe, c); m.patch(0f, .38f, 0f, .32f * breathe, .28f, .27f * breathe, -.02f, .2f, .17f, pale)
+        for (s in arrayOf(-1f, 1f)) m.egg(s * .035f, .4f, .285f, .045f, .04f, .02f, 0xff4f6d, 10, true) // a little heart
+        m.egg(0f, .37f, .285f, .035f, .045f, .02f, 0xff4f6d, 10, true)
+        m.egg(-.35f, .4f + if (flying) .16f else 0f, .02f, .09f, .15f, .1f, c, 10); m.egg(.35f, .44f, .1f, .1f, .1f, .15f, c, 10)
+        m.tube(.35f, .46f, .32f, .075f, .1f, .28f, pale, 12); m.tube(.35f, .46f, .463f, .07f, .07f, .01f, dark, 12)
+
+        // the head looks about while it waits
+        m.at(b.p.x, y, b.p.z, b.yaw + sway + if (b.ground) sin(time * 1.1f + beat) * .16f else 0f, tilt, sc)
+        val hy = .92f + .012f * sin(time * 2.6f + beat)
+        m.egg(0f, hy, 0f, .47f, .39f, .41f, c, 18)
+        for (s in arrayOf(-1f, 1f)) { m.egg(s * .46f, hy, 0f, .08f, .14f, .14f, pale, 10); m.egg(s * .5f, hy, 0f, .06f, .08f, .08f, 0xffc92b, 8) }
+        m.patch(0f, hy, 0f, .47f, .39f, .41f, -.02f, .36f, .235f, dark)
+        // a point on the face: x and y from its middle, lifted a touch off the glass
+        fun dot(x: Float, dy: Float, rx: Float, ry: Float, col: Int, lift: Float = 0f, seg: Int = 10) {
+            val b = dy - .02f; val z = .41f * sqrt(max(0f, 1 - (x / .47f).pow(2) - (b / .39f).pow(2))) + .008f; m.egg(x, hy + b, z + lift, rx, ry, .018f, col, seg, true)
+        }
+        val shut = (time + beat) % 3.6f < .13f && !flying
+        for (s in arrayOf(-1f, 1f)) {
+            val x = s * .145f
+            if (shut) dot(x, .02f, .085f, .016f, glow) else {
+                val big = if (flying) 1.18f else 1f; dot(x, .03f, .085f * big, .115f * big, glow, 0f, 12)
+                dot(x, .015f, .05f, .072f, dark, .012f); dot(x + .022f, .062f, .024f, .028f, 0xffffff, .024f, 8); dot(x - .02f, -.018f, .012f, .014f, 0xffffff, .024f, 6)
+            }
+            dot(s * .255f, -.075f, .045f, .028f, pink)
+            // brows: cross for the boss, worried when badly hurt
+            if (b.boss || sad) for (k in 0..3) dot(x + (k - 1.5f) * .04f, .165f + (k - 1.5f) * s * if (b.boss) .02f else -.018f, .026f, .015f, if (b.boss) 0xff5a4a else glow, .012f, 6)
+        }
+        if (flying) { dot(0f, -.13f, .04f, .05f, glow); dot(0f, -.13f, .024f, .032f, 0xff6f86, .012f) }
+        else for (k in -3..3) dot(k * .021f, -.125f + (k * k - 4) * (if (sad) -.0045f else .0045f), .015f, .013f, glow, 0f, 6)
+        if (b.boss) {
+            for (s in arrayOf(-1f, 1f)) { for (k in 0..3) m.egg(s * (.25f + k * .035f), hy + .32f + k * .06f, 0f, .085f - k * .018f, .07f, .085f - k * .018f, 0xffc92b, 8); dot(s * .035f, -.15f, .016f, .026f, 0xffffff, .012f, 6) }
+        } else {
+            val wob = sin(time * 4 + beat) * .03f; m.box(wob / 2, hy + .43f, 0f, .035f, .16f, .035f, dark); m.egg(wob, hy + .55f, 0f, .085f, .085f, .085f, if (active) 0xffc92b else 0xff8fa8, 10)
+        }
     }
 }

@@ -135,12 +135,47 @@ class CoreTest {
         for (g0 in arrayOf(Gun.ROCKET, Gun.LASER)) { val g = duel(3f); val foe = g.alive(1).first(); g.pick(g0); g.playerFire(1f, 0f, 1f, 0f); settle(g)
             println("$g0 throws ${foe.p.x - 3}"); assertTrue(!foe.dead && foe.p.x - 3 < 8.5f) }
     }
+    @Test fun shopAndPrizes() {
+        val s = Save(); assertFalse(s.buy(Gun.SHIELD)); assertEquals(0, s.uses(Gun.SHIELD)); s.beatBoss(); assertEquals(10, s.coins); assertEquals(500, s.bonusHp)
+        assertTrue(s.buy(Gun.SHIELD)); assertEquals(0, s.coins); assertFalse("only once", s.buy(Gun.SHIELD)); assertEquals(1, s.uses(Gun.SHIELD))
+        repeat(2) { s.beatBoss() }; assertTrue(s.grow(Gun.SHEEP)); assertEquals(15, s.coins); assertEquals(3, s.uses(Gun.SHEEP)); assertEquals("dearer each time", 10, s.growPrice(Gun.SHEEP))
+        assertFalse(s.canGrow(Gun.ROCKET)); assertFalse("must own it first", s.grow(Gun.FREEZE))
+        val r = Save.read(s.text()); assertEquals(s.text(), r.text()); assertArrayEquals(s.loadout(), r.loadout())
+        for (bad in listOf(null, "", "x;y;z;w", "-5;2;NOPE=3,SHEEP=99;WHAT")) assertTrue(Save.read(bad).coins == 0 && Save.read(bad).uses(Gun.SHEEP) <= 7)
+    }
+    private fun geared(gap: Float, level: Int = 0): Game {
+        val s = Save(); repeat(12) { s.beatBoss() }; Gun.entries.forEach { s.buy(it) }
+        val g = Game(Terrain(15f), booleanArrayOf(false, true), 1, Random(2), true, Game.NAMES, s.loadout(), level); repeat(100) { g.tick(1 / 60f) }
+        g.bot.p.set(0f, 0f, 0f); g.alive(1).first().p.set(gap, 0f, 0f); g.alive(0).filter { it !== g.bot }.forEachIndexed { i, b -> b.p.set(-9f, 0f, i * 3f) }; return g
+    }
+    @Test fun shopPowersWork() {
+        var g = geared(8f, 3); assertEquals("team health", 1800, g.alive(0).sumOf { it.maxHp }); assertEquals(700, g.alive(1).first().maxHp)
+        g.bot.hp = 100; g.pick(Gun.REPAIR); var me = g.bot; g.playerFire(1f, 0f, 1f); assertEquals(340, me.hp); settle(g)
+        g = geared(8f); me = g.bot; g.pick(Gun.SHIELD); g.playerFire(1f, 0f, 1f); settle(g); assertTrue(me.shield); me.hurt = 40; while (me.hurt > 0) g.tick(1 / 60f); assertEquals(90, me.hp); assertFalse(me.shield)
+        g = geared(6f); g.pick(Gun.FREEZE); g.playerFire(1f, 0f, 1f); assertTrue(g.alive(1).first().frozen); settle(g); while (g.phase != Phase.READY) g.tick(1 / 60f); assertEquals("boss misses its turn", 0, g.team); assertFalse(g.alive(1).first().frozen)
+        g = geared(12f); me = g.bot; g.pick(Gun.TELEPORT); g.playerFire(0f, 1f, .2f); settle(g); assertTrue("moved to ${me.p.z}", me.p.z > 1.5f)
+    }
+    @Test fun laterBossesStayFair() {
+        for (level in arrayOf(1, 3, 6)) { var boss = 0; var time = 0
+            for (seed in 1..20) { val t = Room.scanned(seed % 4 + 1); t.buildForts(Random(seed)); val g = Game(t, booleanArrayOf(true, true), 1, Random(seed), true, Game.NAMES, null, level); var n = 0
+                while (g.phase != Phase.OVER && n++ < 90000) g.tick(1 / 60f); assertEquals(Phase.OVER, g.phase); time += n / 60; if (g.winner == 1) boss++ }
+            println("level $level: boss won $boss of 20, about ${time / 20}s each"); assertTrue("level $level boss won $boss", boss in 3..17) }
+    }
     @Test fun newWeaponsWork() {
         var g = duel(8f); g.pick(Gun.LASER); g.playerFire(1f, 0f, 1f); assertNotNull(g.ray); settle(g); assertTrue("laser ${g.alive(1).first().hp}", g.alive(1).first().hp in 40..80)
         g = duel(8f); g.terrain.addHill(4f, 0f); g.pick(Gun.LASER); g.playerFire(1f, 0f, 1f); settle(g); assertEquals("a hill stops the laser", 100, g.alive(1).first().hp)
         g = duel(1.4f); g.pick(Gun.PUNCH); g.playerFire(1f, 0f, 1f); settle(g); assertEquals(60, g.alive(1).first().hp)
         g = duel(4f); g.pick(Gun.PUNCH); g.playerFire(1f, 0f, 1f); settle(g); assertEquals("too far to punch", 100, g.alive(1).first().hp)
         g = duel(8f); g.pick(Gun.PARTY); g.playerFire(1f, 0f, .4f); var most = 0; var n = 0; while (g.phase == Phase.SHOT && n++ < 900) { g.tick(1 / 60f); most = maxOf(most, g.rain.size) }; assertEquals(Game.LITTLE, most); settle(g)
+    }
+    /** The robots' faces, to check by eye. Runs only when CUTE_OUT is set. */
+    @Test fun robotPortraits() {
+        val dir = System.getenv("CUTE_OUT"); org.junit.Assume.assumeNotNull(dir); val m = Mesh(); val t = Terrain(10f); Scene.outside(t, m)
+        fun pose(team: Int, name: String, x: Float, z: Float, boss: Boolean = false, f: Bot.() -> Unit = {}) { val b = Bot(team, name, boss); b.p.set(x, 0f, z); b.yaw = -x * .12f; b.f(); b.showY = b.p.y; m.at(); m.disc(x, .03f, z, .55f * b.size, 0, .32f); Scene.robot(m, b, 1f, false) }
+        pose(0, "Bolt", -2.1f, 1f); pose(1, "Zappy", -.7f, 1f); pose(0, "Rusty", .7f, 1f) { hp = 20 }; pose(1, "Gizmo", 2.1f, 1f) { p.y = .7f; ground = false; v.y = 3f }
+        pose(1, "Megatank", 0f, -2.2f, true)
+        println("robot corners: ${Mesh().also { Scene.robot(it, Bot(0, "Bolt"), 0f, false) }.vertices}")
+        val b = java.nio.ByteBuffer.allocate(m.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN); b.asFloatBuffer().put(m.data, 0, m.size); java.io.File(dir, "r.bin").writeBytes(b.array())
     }
     @Test fun planesAloneMakeATable() {
         val t = Terrain(10f); val s = Scanner(t); s.plane(floatArrayOf(1f, 1f, 6f, 1f, 6f, 5f, 1f, 5f), 4f); s.finish()

@@ -39,7 +39,7 @@ class Ui(
     val tags: List<Tag> = emptyList(), val pops: List<Tag> = emptyList(), val health: FloatArray = floatArrayOf(1f, 1f),
     val clock: Int = 0, val say: String = "", val mine: Boolean = false, val sheep: Boolean = false, val over: Boolean = false,
     val gun: Gun = Gun.ROCKET, val pull: Boolean = false, val ammo: IntArray = IntArray(Gun.entries.size),
-    val inside: Boolean = false, val eyes: Boolean = false, val charge: Float = 0f,
+    val inside: Boolean = false, val eyes: Boolean = false, val charge: Float = 0f, val prize: Boolean = false,
 )
 
 /** Camera picture, room scan and the 3D battle. Everything here runs on the GL thread. */
@@ -48,6 +48,10 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
     @Volatile var hasDepth = false
     @Volatile var ui = Ui(Stage.MENU, false)
     var onFrame: () -> Unit = {}
+    /** Coins and powers. Changed on the GL thread only; [onSave] stores it. */
+    @Volatile var save = Save()
+    var onSave: (Save) -> Unit = {}
+    private var prized = false
 
     // stick positions, -1..1 in screen directions; written by the UI thread
     @Volatile var walkX = 0f; @Volatile var walkY = 0f; @Volatile var aimX = 0f; @Volatile var aimY = 0f; @Volatile var aiming = false
@@ -81,13 +85,19 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
     }
     fun startBattle() {
         rescan(); terrain.buildForts(Random.Default)
-        game = Game(terrain, booleanArrayOf(false, mode != Mode.TWO), skill, Random.Default, mode == Mode.BOSS, names, play); eye.reset(); held = 0f; stage = Stage.PLAY
+        game = Game(terrain, booleanArrayOf(false, mode != Mode.TWO), skill, Random.Default, mode == Mode.BOSS, names, save.loadout(), save.wins, play); prized = false; eye.reset(); held = 0f; stage = Stage.PLAY
     }
     fun swapView() { inside = !inside; eye.reset(); phone = null; held = 0f }
     fun turn(right: Float, up: Float) { eye.turn(right, up) }
     /** First person: how long Fire was held sets the power. */
     fun letGo() { val g = game; if (g != null && held > 0f && eye.inside(g)) g.playerFire(sin(eye.yaw), cos(eye.yaw), power(), eye.pitch); held = 0f }
     private fun power() = (held / 1.3f).coerceIn(.08f, 1f)
+    fun buy(g: Gun) { if (save.buy(g)) { play(Snd.WIN); onSave(save) } }
+    fun grow(g: Gun) { if (save.grow(g)) { play(Snd.WIN); onSave(save) } }
+    private fun prize(g: Game) {
+        if (prized || !g.boss || g.phase != Phase.OVER || g.winner != 0) return
+        prized = true; save.beatBoss(); onSave(save)
+    }
     fun menu() { game = null; stage = Stage.MENU }
     fun aim(x: Float, y: Float) { val g = game ?: return; val l = direction(x, y) ?: return; g.playerFire(aimDir[0], aimDir[1], l) }
     fun withGame(f: Game.() -> Unit) { game?.f() }
@@ -227,11 +237,12 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
     }
 
     private fun publish(g: Game, ok: Boolean, self: Bot?) {
+        prize(g)
         val tags = if (!ok) emptyList() else g.bots.filter { !it.dead && it !== self }.mapNotNull { b -> onScreen(b.p.x, b.showY + (if (b.boss) 3.8f else 1.8f), b.p.z)?.let { Tag(it[0], it[1], "${b.name} ${b.hp}", if (b.boss) Game.BOSS_COLOR else Game.TEAM_COLOR[b.team], b === g.bot) } }
         val pops = if (!ok) emptyList() else g.pops.mapNotNull { p -> onScreen(p.p.x, p.p.y + p.t, p.p.z)?.let { Tag(it[0], it[1], p.text, 0xffffff, false) } }
         ui = Ui(stage, ok, tags = tags, pops = pops, health = FloatArray(2) { t -> g.alive(t).sumOf { it.hp } / g.bots.filter { it.team == t }.sumOf { it.maxHp }.toFloat() }, clock = g.clock.toInt(), say = g.say,
             mine = g.myTurn, sheep = g.shot?.gun == Gun.SHEEP && !g.computer[g.team], over = g.phase == Phase.OVER, gun = g.gun, pull = g.pull, ammo = g.ammo[g.team].copyOf(),
-            inside = inside, eyes = self != null, charge = if (held > 0f) power() else 0f)
+            inside = inside, eyes = self != null, charge = if (held > 0f) power() else 0f, prize = prized)
     }
 
     private fun onScreen(x: Float, y: Float, z: Float): FloatArray? {
