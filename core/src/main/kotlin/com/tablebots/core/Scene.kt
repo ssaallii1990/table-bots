@@ -96,7 +96,7 @@ object Scene {
             val x = t.mid(i); val z = t.mid(j); val e = CELL / 2
             val nx = (y00 + y01 - y10 - y11) / 2; val nz = (y00 + y10 - y01 - y11) / 2; val l = sqrt(nx * nx + nz * nz + CELL * CELL)
             val patch = if ((i / 2 * 7 + j / 2 * 13) % 5 < 2) .92f else 1f
-            m.quad(floatArrayOf(x - e, y01, z + e, x + e, y11, z + e, x + e, y10, z - e, x - e, y00, z - e), nx / l, CELL / l, nz / l, shade(0x5dbb46, patch))
+            m.quad(floatArrayOf(x - e, y01, z + e, x + e, y11, z + e, x + e, y10, z - e, x - e, y00, z - e), nx / l, CELL / l, nz / l, shade(if (t.dug[i * n + j]) 0x8a5a33 else 0x5dbb46, patch))
             fun wall(di: Int, dj: Int, ax: Float, az: Float, ay: Float, bx: Float, bz: Float, by: Float) {
                 val o = g(i + di, j + dj); if (o > h - 1f) return
                 val lo = o * grow; val lip = .22f * grow; val fx = di.toFloat(); val fz = dj.toFloat()
@@ -119,21 +119,24 @@ object Scene {
         val t = g.terrain
         m.at()
         fun shadow(p: Vec, r: Float) { val h = t.h(p.x, p.z); if (h != VOID) m.disc(p.x, h + .03f, p.z, r, 0, .32f) }
-        for (b in g.bots) if (!b.dead && b.fall == 0f) shadow(b.p, .55f)
+        for (b in g.bots) if (!b.dead && b.fall == 0f) shadow(b.p, .55f * b.size)
         g.shot?.let { shadow(it.p, .3f) }
         for (b in g.bots) if (!b.dead) robot(m, b, time, b === g.bot)
         val a = g.bot
-        if (!a.dead && (g.phase == Phase.READY || g.phase == Phase.PLAY)) { m.at(a.p.x, a.showY + 2.1f + sin(time * 5) * .12f, a.p.z, time * 2, PI.toFloat() / 2); m.tube(0f, 0f, 0f, .24f, 0f, .42f, 0xffc92b, 4) }
+        if (!a.dead && (g.phase == Phase.READY || g.phase == Phase.PLAY)) { m.at(a.p.x, a.showY + (if (a.boss) 4.2f else 2.1f) + sin(time * 5) * .12f, a.p.z, time * 2, PI.toFloat() / 2); m.tube(0f, 0f, 0f, .24f, 0f, .42f, 0xffc92b, 4) }
         m.at(); for (d in aim) m.ball(d.x, d.y, d.z, .09f, 0xffffff, 1f, 6)
         g.shot?.let { s ->
             val yaw = atan2(s.v.x, s.v.z)
             when (s.gun) {
+                Gun.METEOR -> { m.at(s.p.x, s.p.y, s.p.z, yaw, s.t * 9); m.tube(0f, 0f, 0f, .08f, .08f, .5f, 0xe8372c); m.ball(0f, 0f, .3f, .14f + .05f * sin(time * 30), 0xfff27a, 1f, 6) }
                 Gun.ROCKET -> { m.at(s.p.x, s.p.y, s.p.z, yaw, -atan2(s.v.y, hypot(s.v.x, s.v.z))); m.tube(0f, 0f, 0f, .14f, .14f, .5f, 0xf4f1ea); m.tube(0f, 0f, .37f, .14f, 0f, .25f, 0xe8372c); m.ball(0f, 0f, -.32f, .1f + .05f * sin(time * 40), 0xffb52e, 1f, 6) }
                 Gun.BOMB -> { m.at(s.p.x, s.p.y, s.p.z, yaw, s.t * 8); m.ball(0f, 0f, 0f, .26f, 0x24222e); m.box(0f, .28f, 0f, .12f, .12f, .12f, 0xffc92b) }
                 else -> { m.at(s.p.x, s.p.y, s.p.z, yaw); m.ball(0f, .46f, 0f, .34f, 0xf4f1ea); m.ball(0f, .48f, -.25f, .29f, 0xf4f1ea); m.box(0f, .56f, .4f, .28f, .28f, .3f, 0x34323f)
                     for (x in arrayOf(-1, 1)) { m.box(x * .08f, .6f, .56f, .07f, .07f, .03f, 0xff4030); for (z in arrayOf(-1, 1)) m.box(x * .17f, .13f, z * .2f, .09f, .26f, .09f, 0x34323f) } }
             }
         }
+        m.at()
+        for (d in g.rain) if (d.wait <= 0) { m.ball(d.p.x, d.p.y, d.p.z, .34f, 0x5a3a2a, 1f, 8); for (k in 1..4) m.ball(d.p.x - d.v.x * k * .025f, d.p.y - d.v.y * k * .025f, d.p.z - d.v.z * k * .025f, .34f - k * .06f, if (k < 3) 0xff7f2a else 0xffc92b, .9f - k * .15f, 6) }
         for (b in g.bits) { m.at(b.p.x, b.p.y, b.p.z, b.t * 6, b.t * 8, (3 - b.t * 1.5f).coerceIn(0f, 1f)); m.box(0f, 0f, 0f, .2f, .2f, .2f, b.color) }
         m.at()
         for (b in g.blasts) { val r = b.r * sqrt(b.t) * .9f; m.ball(b.p.x, b.p.y, b.p.z, r * .7f, 0xfff0a0, 1 - b.t, 14); m.ball(b.p.x, b.p.y, b.p.z, r, 0xff9d2a, (1 - b.t) * .7f, 14) }
@@ -142,9 +145,9 @@ object Scene {
     }
 
     private fun robot(m: Mesh, b: Bot, time: Float, active: Boolean) {
-        val c = Game.TEAM_COLOR[b.team]; val d = 0x34323f; val w = 0xf4f1ea
+        val c = if (b.boss) Game.BOSS_COLOR else Game.TEAM_COLOR[b.team]; val d = 0x34323f; val w = 0xf4f1ea
         val y = (if (b.fall > 0) b.p.y else b.showY) + if (active && b.ground) abs(sin(b.step)) * .07f else 0f
-        val sc = max(.05f, 1 - b.fall * .75f); val tilt = b.fall * 5 + if (b.ground) 0f else (b.v.y * .03f).coerceIn(-.3f, .3f)
+        val sc = max(.05f, 1 - b.fall * .75f) * b.size; val tilt = b.fall * 5 + if (b.ground) 0f else (b.v.y * .03f).coerceIn(-.3f, .3f)
         m.at(b.p.x, y, b.p.z, b.yaw, tilt, sc)
         for (s in arrayOf(-1f, 1f)) { m.box(s * .27f, .12f, 0f, .2f, .24f, .62f, d); m.box(s * .27f, .12f, 0f, .21f, .1f, .4f, 0x5b5870) }
         m.box(0f, .5f, 0f, .66f, .5f, .46f, c); m.box(0f, .52f, .24f, .36f, .22f, .04f, w); m.box(-.09f, .52f, .27f, .08f, .08f, .02f, 0xffc92b); m.box(.09f, .52f, .27f, .08f, .08f, .02f, 0x35b566)
@@ -152,6 +155,7 @@ object Scene {
         m.at(b.p.x, y, b.p.z, b.yaw + if (b.ground) sin(time * 1.1f + b.p.x) * .2f else 0f, tilt, sc)
         m.box(0f, .98f, 0f, .6f, .42f, .46f, c); m.box(0f, .99f, .235f, .48f, .24f, .04f, d)
         for (s in arrayOf(-1f, 1f)) m.box(s * .12f, 1f, .262f, .13f, .13f, .02f, 0xfff27a)
+        if (b.boss) for (s in arrayOf(-1f, 1f)) { m.box(s * .34f, 1.25f, 0f, .12f, .3f, .12f, 0xffc92b); m.box(s * .12f, 1.09f, .27f, .17f, .05f, .03f, 0xe8372c); m.box(s * .12f, .9f, .265f, .08f, .06f, .03f, w) }
         m.box(0f, 1.28f, 0f, .04f, .2f, .04f, d); m.ball(0f, 1.42f, 0f, .07f, 0xfff27a, 1f, 6)
     }
 }

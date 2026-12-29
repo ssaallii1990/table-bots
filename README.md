@@ -4,7 +4,8 @@ Tiny robots battle around your real room. An Android AR app (Kotlin, ARCore).
 
 1. Pick a 1, 2 or 3 metre battlefield and put it on the floor or a table top.
 2. Walk around it. The phone scans the room into 5 cm squares: tables and sofas become cliffs, bottles and other small things become grassy hills. Tap clear glass to add a hill by hand, because depth cameras cannot see through-glass shapes reliably.
-3. Toy-brick forts land on the flat spots, floor and table alike, and two teams of three robots take turns: rocket, bouncy bomb, robot sheep, magnet.
+3. Toy-brick forts land on the flat spots, floor and table alike, and two teams of three robots take turns: rocket, bouncy bomb, robot sheep, meteor shower, magnet. Explosions break forts and dig holes in hills, but never in the real floor or table.
+4. Play the computer, a friend, or team up against one giant boss robot. You can name every robot.
 
 **Install:** Releases → `latest` → `tablebots-latest.apk` (needs an ARCore phone).
 

@@ -31,7 +31,7 @@ class Film {
     @Test fun record() {
         val dir = System.getenv("FILM_OUT"); assumeNotNull(dir)
         val clips = (1..40).toList().parallelStream().map { search(it) }.collect(java.util.stream.Collectors.toList()).flatten()
-        val best = Gun.entries.map { g -> clips.filter { it.gun == g }.maxBy { it.score } }
+        val best = (Gun.entries - Gun.METEOR).map { g -> clips.filter { it.gun == g }.maxBy { it.score } }
         val json = StringBuilder("{\"clips\":[")
         fun save(name: String, m: Mesh) = FileOutputStream("$dir/$name").channel.use { c -> val b = ByteBuffer.allocate(m.size * 4).order(ByteOrder.LITTLE_ENDIAN); b.asFloatBuffer().put(m.data, 0, m.size); c.write(b) }
         val m = Mesh()

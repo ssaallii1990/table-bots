@@ -28,7 +28,7 @@ const dotG=new T.BufferGeometry,dp=[];{let r=3;const rn=()=>(r=r*16807%214748364
 const dm=new T.PointsMaterial({color:0x3df0ff,size:.2,transparent:true}),dots=new T.Points(dotG,dm);sc.add(dots);
 const x=document.getElementById('c').getContext('2d'),ease=t=>t<0?0:t>1?1:t*t*(3-2*t),v=new T.Vector3;
 function word(s,y,size,t=9,col='#fff'){if(t<0)return;const k=t<.18?.6+.5*(t/.18):t<.28?1.1-.1*(t-.18)/.1:1;x.save();x.translate(W/2,y);x.scale(k,k);x.font=size+'px L';x.textAlign='center';x.lineJoin='round';x.lineWidth=size*.24;x.strokeStyle='#1d1a2b';x.strokeText(s,0,0);x.fillStyle=col;x.fillText(s,0,0);x.restore()}
-const CAP={'Rocket':'Fire rockets!','Bouncy bomb':'Boing... boom!','Robot sheep':'Send in the sheep!','Magnet':'Magnet them away!'},ORD=[0,2,1,3];
+const CAP={'Rocket':'Fire rockets!','Bomb':'Boing... boom!','Sheep':'Send in the sheep!','Magnet':'Magnet them away!'},ORD=[0,2,1,3];
 window.ready=(async()=>{film=await(await fetch('/film/film.json')).json();await document.fonts.load('80px L');let t=8.6;film.at=ORD.map(i=>{const a=t;t+=film.clips[i].frames.length/FPS;return a});film.end=t;return{end:t,at:film.at,ord:ORD,total:Math.ceil((t+5)*FPS)}})();
 window.draw=async n=>{const t=n/FPS;for(const m of[land,bricks,ring,world,act])m.visible=false;dots.visible=false;land.scale.y=1;bricks.position.y=0;act.visible=false;let pops=[],shake=0,aim=[0,2,-1],a=.35,d=30,el=.5;
  if(t<8.6){a=.75-t*.09;d=33-t*.6;

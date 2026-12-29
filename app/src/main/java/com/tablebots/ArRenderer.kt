@@ -24,6 +24,7 @@ import kotlin.math.hypot
 import kotlin.random.Random
 
 enum class Stage { MENU, PLACE, SCAN, PLAY }
+enum class Mode(val label: String) { ONE("1 player"), TWO("2 players"), BOSS("Boss battle") }
 
 class Tag(val x: Float, val y: Float, val text: String, val color: Int, val on: Boolean)
 
@@ -32,7 +33,7 @@ class Ui(
     val stage: Stage, val tracking: Boolean, val canPlace: Boolean = false, val coverage: Float = 0f,
     val tags: List<Tag> = emptyList(), val pops: List<Tag> = emptyList(), val health: FloatArray = floatArrayOf(1f, 1f),
     val clock: Int = 0, val say: String = "", val mine: Boolean = false, val sheep: Boolean = false, val over: Boolean = false,
-    val gun: Gun = Gun.ROCKET, val pull: Boolean = false, val ammo: IntArray = IntArray(4),
+    val gun: Gun = Gun.ROCKET, val pull: Boolean = false, val ammo: IntArray = IntArray(Gun.entries.size),
 )
 
 /** Camera picture, room scan and the 3D battle. Everything here runs on the GL thread. */
@@ -47,7 +48,9 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
     @Volatile var grass = true
 
     private var stage = Stage.MENU
-    private var metres = 2; private var twoPlayers = false; private var skill = 0
+    private var metres = 2; private var mode = Mode.ONE; private var skill = 0
+    /** Three red names, three blue, then the boss. */
+    @Volatile var names: List<String> = Game.NAMES
     private var anchor: Anchor? = null; private var spot: Pose? = null
     private var terrain = Terrain(10f); private var scanner = Scanner(terrain); private var game: Game? = null
     private val hills = ArrayList<FloatArray>()
@@ -61,7 +64,7 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
     private val view = FloatArray(16); private val proj = FloatArray(16); private val model = FloatArray(16); private val mvp = FloatArray(16); private val tmp = FloatArray(16)
 
     /* ---- called through queueEvent ---- */
-    fun choosePlace(size: Int, two: Boolean, hard: Int) { metres = size; twoPlayers = two; skill = hard; stage = Stage.PLACE }
+    fun choosePlace(size: Int, how: Mode, hard: Int) { metres = size; mode = how; skill = hard; stage = Stage.PLACE }
     fun placeHere() {
         val p = spot ?: return
         anchor?.detach(); anchor = session?.createAnchor(p) ?: return
@@ -69,7 +72,7 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
     }
     fun startBattle() {
         rescan(); terrain.buildForts(Random.Default)
-        game = Game(terrain, booleanArrayOf(false, !twoPlayers), skill, Random.Default, play); stage = Stage.PLAY
+        game = Game(terrain, booleanArrayOf(false, mode != Mode.TWO), skill, Random.Default, mode == Mode.BOSS, names, play); stage = Stage.PLAY
     }
     fun menu() { game = null; stage = Stage.MENU }
     fun aim(x: Float, y: Float) { val g = game ?: return; val l = direction(x, y) ?: return; g.playerFire(aimDir[0], aimDir[1], l) }
@@ -180,9 +183,9 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
             if (aiming && g.myTurn) direction(aimX, aimY)?.let { aimed = g.aimLine(aimDir[0], aimDir[1], it) }
             drawWorld(aimed, g)
         }
-        val tags = if (!ok) emptyList() else g.bots.filter { !it.dead }.mapNotNull { b -> onScreen(b.p.x, b.showY + 1.8f, b.p.z)?.let { Tag(it[0], it[1], "${b.name} ${b.hp}", Game.TEAM_COLOR[b.team], b === g.bot) } }
+        val tags = if (!ok) emptyList() else g.bots.filter { !it.dead }.mapNotNull { b -> onScreen(b.p.x, b.showY + (if (b.boss) 3.8f else 1.8f), b.p.z)?.let { Tag(it[0], it[1], "${b.name} ${b.hp}", if (b.boss) Game.BOSS_COLOR else Game.TEAM_COLOR[b.team], b === g.bot) } }
         val pops = if (!ok) emptyList() else g.pops.mapNotNull { p -> onScreen(p.p.x, p.p.y + p.t, p.p.z)?.let { Tag(it[0], it[1], p.text, 0xffffff, false) } }
-        ui = Ui(stage, ok, tags = tags, pops = pops, health = FloatArray(2) { t -> g.alive(t).sumOf { it.hp } / 300f }, clock = g.clock.toInt(), say = g.say,
+        ui = Ui(stage, ok, tags = tags, pops = pops, health = FloatArray(2) { t -> g.alive(t).sumOf { it.hp } / g.bots.filter { it.team == t }.sumOf { it.maxHp }.toFloat() }, clock = g.clock.toInt(), say = g.say,
             mine = g.myTurn, sheep = g.shot?.gun == Gun.SHEEP && !g.computer[g.team], over = g.phase == Phase.OVER, gun = g.gun, pull = g.pull, ammo = g.ammo[g.team].copyOf())
     }
 

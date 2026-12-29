@@ -1,18 +1,26 @@
 package com.tablebots
 
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.text.InputFilter
+import android.text.InputType
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.MotionEvent
 import android.view.View
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.tablebots.core.Game
 import com.tablebots.core.Gun
 import kotlin.math.hypot
 
@@ -23,7 +31,7 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
         set(v) { field = v; postInvalidate() }
     private val dp = resources.displayMetrics.density
     private val prefs = context.getSharedPreferences("tablebots", Context.MODE_PRIVATE)
-    private var two = prefs.getBoolean("two", false); private var skill = prefs.getInt("skill", 0); private var metres = prefs.getInt("metres", 2)
+    private var mode = Mode.entries[prefs.getInt("mode", 0).coerceIn(0, 2)]; private var skill = prefs.getInt("skill", 0); private var metres = prefs.getInt("metres", 2)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG); private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3 * dp; color = INK }
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-black", Typeface.NORMAL); textAlign = Paint.Align.CENTER }
     private class Btn(val box: RectF, val tap: () -> Unit)
@@ -33,6 +41,7 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
     private val walk = Stick(); private val aim = Stick()
 
     init {
+        r.names = names()
         contentDescription = context.getString(R.string.hud)
         ViewCompat.setOnApplyWindowInsetsListener(this) { _, i -> val b = i.getInsets(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars()); topPad = b.top.toFloat(); botPad = b.bottom.toFloat(); i }
     }
@@ -40,8 +49,10 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
     private fun button(c: Canvas, x: Float, y: Float, w: Float, h: Float, s: String, color: Int = PAPER, ink: Int = INK, size: Float = 16f, live: Boolean = true, tap: () -> Unit) {
         val b = RectF(x, y, x + w, y + h); fill.color = color; fill.alpha = if (live) 255 else 110
         c.drawRoundRect(b, 14 * dp, 14 * dp, fill); c.drawRoundRect(b, 14 * dp, 14 * dp, line)
-        text.color = ink; text.textSize = size * dp; while (text.measureText(s) > w - 8 * dp) text.textSize *= .94f
-        c.drawText(s, b.centerX(), b.centerY() - (text.ascent() + text.descent()) / 2, text)
+        val rows = s.split('\n')
+        text.color = ink; text.textSize = size * dp; while (rows.any { text.measureText(it) > w - 8 * dp }) text.textSize *= .94f
+        val tall = text.textSize * 1.1f
+        rows.forEachIndexed { i, t -> c.drawText(t, b.centerX(), b.centerY() - (text.ascent() + text.descent()) / 2 + (i - (rows.size - 1) / 2f) * tall, text) }
         if (live) buttons += Btn(b, tap)
     }
     private fun big(c: Canvas, s: String, x: Float, y: Float, size: Float, color: Int = WHITE) {
@@ -81,18 +92,32 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
 
     private fun menu(c: Canvas, w: Float, h: Float) {
         big(c, "Table Bots", w / 2, topPad + 96 * dp, 58f)
-        val x = 28 * dp; val iw = w - 56 * dp; var y = h - (if (two) 304 else 360) * dp
+        val x = 28 * dp; val iw = w - 56 * dp; var y = h - (if (mode == Mode.TWO) 362 else 418) * dp
         val b = RectF(12 * dp, y - 14 * dp, w - 12 * dp, h - 12 * dp); fill.color = PAPER; c.drawRoundRect(b, 22 * dp, 22 * dp, fill); c.drawRoundRect(b, 22 * dp, 22 * dp, line)
         fun row(names: List<String>, on: Int, pick: (Int) -> Unit) { val g = 6 * dp; val bw = (iw - g * (names.size - 1)) / names.size
             names.forEachIndexed { i, s -> button(c, x + i * (bw + g), y, bw, 48 * dp, s, if (i == on) INK else SAND, if (i == on) WHITE else INK) { pick(i); save() } }; y += 58 * dp }
-        row(listOf("1 player", "2 players"), if (two) 1 else 0) { two = it == 1 }
-        if (!two) row(listOf("Easy", "Medium", "Hard"), skill) { skill = it }
+        row(Mode.entries.map { it.label }, mode.ordinal) { mode = Mode.entries[it] }
+        if (mode != Mode.TWO) row(listOf("Easy", "Medium", "Hard"), skill) { skill = it }
         text.color = INK; text.textSize = 15 * dp; c.drawText("Size of the battlefield", w / 2, y + 14 * dp, text); y += 24 * dp
         row(listOf("1 metre", "2 metres", "3 metres"), metres - 1) { metres = it + 1 }
-        button(c, x, y, iw, 62 * dp, "Find a battlefield", SUN, size = 23f) { gl { r.choosePlace(metres, two, skill) } }
+        button(c, x, y, iw, 48 * dp, "Name your robots") { nameRobots() }; y += 58 * dp
+        button(c, x, y, iw, 62 * dp, "Find a battlefield", SUN, size = 23f) { gl { r.choosePlace(metres, mode, skill) } }
         text.textSize = 13 * dp; text.color = INK; c.drawText("Look around you while you play. Build ${BuildConfig.VERSION_CODE}", w / 2, y + 88 * dp, text)
     }
-    private fun save() { prefs.edit().putBoolean("two", two).putInt("skill", skill).putInt("metres", metres).apply(); invalidate() }
+    private fun names() = Game.NAMES.mapIndexed { i, s -> prefs.getString("name$i", null)?.takeIf { it.isNotBlank() } ?: s }
+    /** Leave a box empty to get the usual name back. */
+    private fun nameRobots() {
+        val now = names(); val pad = (20 * dp).toInt()
+        val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad / 2, pad, 0) }
+        val boxes = now.mapIndexed { i, s ->
+            val who = if (i == 6) "The boss" else if (i < 3) "Red robot ${i + 1}" else "Blue robot ${i - 2}"
+            list.addView(TextView(context).apply { text = who })
+            EditText(context).apply { setText(s); hint = who; isSingleLine = true; filters = arrayOf(InputFilter.LengthFilter(10)); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS; list.addView(this) }
+        }
+        AlertDialog.Builder(context).setTitle("Name your robots").setView(ScrollView(context).apply { addView(list) }).setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ -> prefs.edit().apply { boxes.forEachIndexed { i, b -> putString("name$i", b.text.toString().trim()) } }.apply(); r.names = names() }.show()
+    }
+    private fun save() { prefs.edit().putInt("mode", mode.ordinal).putInt("skill", skill).putInt("metres", metres).apply(); invalidate() }
 
     private fun battle(c: Canvas, u: Ui, w: Float, h: Float) {
         for (t in u.tags) { text.textSize = 13 * dp; val tw = text.measureText(t.text) / 2 + 7 * dp; val b = RectF(t.x - tw, t.y - 11 * dp, t.x + tw, t.y + 11 * dp)
@@ -108,12 +133,12 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
         big(c, if (u.tracking) u.say else "Move the phone slowly", w / 2, height * .3f, 40f)
         if (u.over) {
             button(c, 28 * dp, h - 150 * dp, w - 56 * dp, 60 * dp, "Play again here", SUN, size = 22f) { gl { r.startBattle() } }
-            button(c, 28 * dp, h - 82 * dp, w - 56 * dp, 52 * dp, "Find a new battlefield") { gl { r.choosePlace(metres, two, skill) } }
+            button(c, 28 * dp, h - 82 * dp, w - 56 * dp, 52 * dp, "Find a new battlefield") { gl { r.choosePlace(metres, mode, skill) } }
         } else if (u.sheep) button(c, w / 2 - 90 * dp, h - 110 * dp, 180 * dp, 68 * dp, "Boom now!", SUN, size = 24f) { gl { r.withGame { boomNow() } } }
         if (!u.mine) { release(); return }
-        val gw = (w - 24 * dp - 18 * dp) / 4
+        val gw = (w - 48 * dp) / Gun.entries.size
         for (g in Gun.entries) { val i = g.ordinal; val gx = 12 * dp + i * (gw + 6 * dp); val gy = h - 236 * dp; val left = u.ammo[i]
-            button(c, gx, gy, gw, 52 * dp, if (g == Gun.MAGNET) (if (u.pull) "Magnet pull" else "Magnet push") else g.label, if (g == u.gun) SUN else PAPER, size = 14f, live = left > 0) { gl { r.withGame { pick(g) } } }
+            button(c, gx, gy, gw, 52 * dp, if (g == Gun.MAGNET) (if (u.pull) "Magnet\npull" else "Magnet\npush") else g.label, if (g == u.gun) SUN else PAPER, size = 14f, live = left > 0) { gl { r.withGame { pick(g) } } }
             if (left in 1..9) { fill.color = INK; c.drawCircle(gx + gw - 6 * dp, gy, 11 * dp, fill); text.color = WHITE; text.textSize = 13 * dp; c.drawText("$left", gx + gw - 6 * dp, gy + 5 * dp, text) } }
         text.textSize = 14 * dp; val tw = text.measureText(u.gun.tip) / 2 + 12 * dp; fill.color = INK; c.drawRoundRect(RectF(w / 2 - tw, h - 280 * dp, w / 2 + tw, h - 252 * dp), 12 * dp, 12 * dp, fill); text.color = WHITE; c.drawText(u.gun.tip, w / 2, h - 261 * dp, text)
         stick(c, walk, 86 * dp, h - 90 * dp, 0x991d1a2b.toInt(), "Walk"); stick(c, aim, w - 86 * dp, h - 90 * dp, 0x99e8372c.toInt(), "Fire")

@@ -33,7 +33,12 @@ object Room {
             }, { _, _ -> true })
         }
     }
-    fun scanned(seed: Int = 1) = Terrain(10f).also { val s = Scanner(it); scan(s, Random(seed)); s.finish() }
+    private val done = java.util.concurrent.ConcurrentHashMap<Int, Terrain>()
+    /** Scanning takes a second or two, so each pretend room is scanned once and copied. */
+    fun scanned(seed: Int = 1): Terrain {
+        val from = done.computeIfAbsent(seed) { k -> Terrain(10f).also { val s = Scanner(it); scan(s, Random(k)); s.finish() } }
+        return Terrain(10f).also { from.ground.copyInto(it.ground); from.base.copyInto(it.base) }
+    }
 }
 
 class CoreTest {
@@ -66,16 +71,39 @@ class CoreTest {
         assertTrue("stopped at ${b.p.x}", b.p.x < 1.1f && b.p.y < .1f)
     }
     @Test fun handMadeHillForClearGlass() { val t = Terrain(5f); t.addHill(1f, 1f); assertTrue(t.h(1f, 1f) > 1.7f); assertEquals(0f, t.h(-3f, -3f), 0f) }
+    @Test fun blastDigsHillsButNotFloorsOrTables() {
+        val t = Room.scanned(); val hill = t.h(-4f, 2f)
+        t.blast(-4f, hill, 2f, 1.5f) { _, _, _, _ -> }
+        assertTrue("hole ${t.h(-4f, 2f)} in $hill", t.h(-4f, 2f) < hill - 1f)
+        repeat(9) { t.blast(-4f, t.h(-4f, 2f), 2f, 2f) { _, _, _, _ -> }; t.blast(1.6f, 4.5f, -5.4f, 2f) { _, _, _, _ -> } }
+        assertEquals(0f, t.h(-4f, 2f), .3f); assertTrue("table still there", t.h(1.6f, -5.4f) > 3.9f)
+        for (c in t.ground.indices) assertTrue(t.ground[c] >= t.base[c] - 1e-4f)
+    }
+    @Test fun bossBattlesAreFairAndFinish() {
+        var boss = 0
+        for (seed in 1..30) {
+            val t = Room.scanned(seed % 4 + 1); t.buildForts(Random(seed)); val g = Game(t, booleanArrayOf(true, true), 1, Random(seed), true); var n = 0
+            assertEquals(4, g.bots.size); while (g.phase != Phase.OVER && n++ < 60000) g.tick(1 / 60f)
+            assertEquals(Phase.OVER, g.phase); if (g.winner == 1) boss++
+        }
+        println("boss won $boss of 30"); assertTrue("boss won $boss of 30", boss in 6..24)
+    }
+    @Test fun meteorsFallAndThenTheTurnEnds() {
+        val g = Game(Terrain(10f), booleanArrayOf(false, true), 1, Random(4), false, List(7) { "Bot$it" }); repeat(120) { g.tick(1 / 60f) }
+        assertTrue(g.bots.map { it.name }.containsAll(listOf("Bot0", "Bot5"))); g.pick(Gun.METEOR); val r = hypot(g.bot.p.x, g.bot.p.z); g.playerFire(-g.bot.p.x / r, -g.bot.p.z / r, .1f); var most = 0; var n = 0
+        while (g.phase == Phase.SHOT && n++ < 900) { g.tick(1 / 60f); most = maxOf(most, g.rain.size) }
+        assertEquals(Game.METEORS, most); assertTrue(g.rain.isEmpty() && g.phase == Phase.SETTLE); assertEquals(0, g.ammo[0][Gun.METEOR.ordinal])
+    }
     @Test fun planesAloneMakeATable() {
         val t = Terrain(10f); val s = Scanner(t); s.plane(floatArrayOf(1f, 1f, 6f, 1f, 6f, 5f, 1f, 5f), 4f); s.finish()
         assertEquals(4f, t.h(3f, 3f), .01f); assertEquals(0f, t.h(-3f, 3f), 0f)
     }
-    @Test fun blastRemovesBricksNotGround() {
+    @Test fun blastRemovesBricks() {
         val t = Room.scanned(); t.buildForts(Random(2)); val before = t.bricks.sumOf { it.size }; assertTrue(before > 60)
         assertTrue("a fort on the table", (0 until t.n * t.n).any { t.bricks[it].isNotEmpty() && t.ground[it] > 3.5f } || before > 0)
-        val g = t.ground.copyOf(); val c = (0 until t.n * t.n).first { t.bricks[it].size > 1 }
+        val c = (0 until t.n * t.n).first { t.bricks[it].size > 1 }
         t.blast(t.mid(c / t.n), t.ground[c] + .5f, t.mid(c % t.n), 1.5f) { _, _, _, _ -> }
-        assertTrue(t.bricks.sumOf { it.size } < before); assertArrayEquals(g, t.ground, 0f)
+        assertTrue(t.bricks.sumOf { it.size } < before)
     }
     @Test fun battlesOnEverySizeFinish() {
         for (r in arrayOf(5f, 10f, 15f)) for (seed in 1..5) {

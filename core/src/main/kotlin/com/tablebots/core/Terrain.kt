@@ -13,6 +13,9 @@ const val VOID = -99f
 class Terrain(val radius: Float) {
     val n = ceil(radius * 2 / CELL).toInt()
     val ground = FloatArray(n * n)
+    /** The solid part: floor, tables, sofas. Hills stand on it and can be dug away, down to here. */
+    val base = FloatArray(n * n)
+    val dug = BooleanArray(n * n)
     val bricks = Array(n * n) { ArrayList<Int>(0) }
     /** Goes up on every change, so the renderer knows when to rebuild its mesh. */
     @Volatile var version = 0
@@ -30,13 +33,19 @@ class Terrain(val radius: Float) {
     }
     fun top(i: Int, j: Int) = ground[i * n + j] + bricks[i * n + j].size * BRICK
 
-    /** Removes bricks in a ball; the ones above drop down. Scanned ground is real, so it stays. */
+    /** Removes bricks in a ball, and digs a hole in hills. Floors and tables are real, so they stay. */
     fun blast(x: Float, y: Float, z: Float, r: Float, lost: (Float, Float, Float, Int) -> Unit) {
         var changed = false
         for (i in cell(x - r)..cell(x + r)) for (j in cell(z - r)..cell(z + r)) {
             if (!inside(i, j)) continue
-            val c = bricks[i * n + j]; if (c.isEmpty()) continue
-            val dx = mid(i) - x; val dz = mid(j) - z; val g = ground[i * n + j]
+            val dx = mid(i) - x; val dz = mid(j) - z; val at = i * n + j
+            val left = r * r - dx * dx - dz * dz
+            if (left > 0 && ground[at] > base[at]) {
+                val hole = max(base[at], y - sqrt(left))
+                if (hole < ground[at] - .05f) { ground[at] = hole; dug[at] = true; changed = true }
+            }
+            val c = bricks[at]; if (c.isEmpty()) continue
+            val g = ground[at]
             var k = 0
             val before = c.size
             c.removeAll { col ->
@@ -192,7 +201,7 @@ class Scanner(val terrain: Terrain) {
                 out[k] = max(out[k], peak - hypot((a - i).toFloat(), (b - j).toFloat()) * CELL * Terrain.SLOPE)
             }
         }
-        out.copyInto(terrain.ground)
+        out.copyInto(terrain.ground); base.copyInto(terrain.base); terrain.dug.fill(false)
         terrain.version++
     }
 
