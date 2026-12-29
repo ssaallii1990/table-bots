@@ -20,7 +20,12 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 import kotlin.random.Random
 
 enum class Stage { MENU, PLACE, SCAN, PLAY }
@@ -34,6 +39,7 @@ class Ui(
     val tags: List<Tag> = emptyList(), val pops: List<Tag> = emptyList(), val health: FloatArray = floatArrayOf(1f, 1f),
     val clock: Int = 0, val say: String = "", val mine: Boolean = false, val sheep: Boolean = false, val over: Boolean = false,
     val gun: Gun = Gun.ROCKET, val pull: Boolean = false, val ammo: IntArray = IntArray(Gun.entries.size),
+    val inside: Boolean = false, val eyes: Boolean = false, val charge: Float = 0f,
 )
 
 /** Camera picture, room scan and the 3D battle. Everything here runs on the GL thread. */
@@ -46,6 +52,8 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
     // stick positions, -1..1 in screen directions; written by the UI thread
     @Volatile var walkX = 0f; @Volatile var walkY = 0f; @Volatile var aimX = 0f; @Volatile var aimY = 0f; @Volatile var aiming = false
     @Volatile var grass = true
+    /** True: play from inside the battlefield. False: look down on it in the real room. */
+    @Volatile var inside = false
 
     private var stage = Stage.MENU
     private var metres = 2; private var mode = Mode.ONE; private var skill = 0
@@ -56,11 +64,12 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
     private val hills = ArrayList<FloatArray>()
     private var coverage = 0f; private var lastDepth = 0L; private var lastScan = 0L; private var lastTime = 0L; private var clock = 0f
     private val aimDir = FloatArray(3)
+    private val eye = Eye(); private var held = 0f; private var phone: FloatArray? = null
 
     private var w = 1; private var h = 1; private var tex = 0; private var bgProg = 0; private var prog = 0
     private val quad = floats(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); private val uv = floats(FloatArray(8))
     private class Vbo { var id = 0; var count = 0; var key: Any? = null; var version = -1; val mesh = Mesh(); var buf: FloatBuffer = floats(FloatArray(10)) }
-    private val fixed = Vbo(); private val land = Vbo(); private val moving = Vbo()
+    private val fixed = Vbo(); private val land = Vbo(); private val sky = Vbo(); private val moving = Vbo()
     private val view = FloatArray(16); private val proj = FloatArray(16); private val model = FloatArray(16); private val mvp = FloatArray(16); private val tmp = FloatArray(16)
 
     /* ---- called through queueEvent ---- */
@@ -72,8 +81,13 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
     }
     fun startBattle() {
         rescan(); terrain.buildForts(Random.Default)
-        game = Game(terrain, booleanArrayOf(false, mode != Mode.TWO), skill, Random.Default, mode == Mode.BOSS, names, play); stage = Stage.PLAY
+        game = Game(terrain, booleanArrayOf(false, mode != Mode.TWO), skill, Random.Default, mode == Mode.BOSS, names, play); eye.reset(); held = 0f; stage = Stage.PLAY
     }
+    fun swapView() { inside = !inside; eye.reset(); phone = null; held = 0f }
+    fun turn(right: Float, up: Float) { eye.turn(right, up) }
+    /** First person: how long Fire was held sets the power. */
+    fun letGo() { val g = game; if (g != null && held > 0f && eye.inside(g)) g.playerFire(sin(eye.yaw), cos(eye.yaw), power(), eye.pitch); held = 0f }
+    private fun power() = (held / 1.3f).coerceIn(.08f, 1f)
     fun menu() { game = null; stage = Stage.MENU }
     fun aim(x: Float, y: Float) { val g = game ?: return; val l = direction(x, y) ?: return; g.playerFire(aimDir[0], aimDir[1], l) }
     fun withGame(f: Game.() -> Unit) { game?.f() }
@@ -91,10 +105,13 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
     /** Turns a stick position into a direction on the ground as seen by the camera; returns the strength. */
     private fun direction(x: Float, y: Float): Float? {
         val l = hypot(x, y); if (l < .18f) return null
+        if (inside) return along(sin(eye.yaw), cos(eye.yaw), x, y, l)
         // forward plus up stays sensible even when the phone looks straight down
         Matrix.multiplyMM(tmp, 0, view, 0, model, 0)
         val fx = -tmp[2] + tmp[1]; val fz = -tmp[10] + tmp[9]; val n = hypot(fx, fz).coerceAtLeast(1e-4f)
-        val ux = fx / n; val uz = fz / n
+        return along(fx / n, fz / n, x, y, l)
+    }
+    private fun along(ux: Float, uz: Float, x: Float, y: Float, l: Float): Float {
         val dx = ux * -y - uz * x; val dz = uz * -y + ux * x
         aimDir[0] = dx / l; aimDir[1] = dz / l
         return ((l - .18f) / .82f).coerceIn(0f, 1f)
@@ -103,11 +120,11 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
     private var frame: Frame? = null
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        val ids = IntArray(3); glGenTextures(1, ids, 0); tex = ids[0]
+        val ids = IntArray(4); glGenTextures(1, ids, 0); tex = ids[0]
         glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, tex)
         for (p in intArrayOf(GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T)) glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, p, GL_CLAMP_TO_EDGE)
         for (p in intArrayOf(GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER)) glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, p, GL_LINEAR)
-        glGenBuffers(3, ids, 0); fixed.id = ids[0]; moving.id = ids[1]; land.id = ids[2]; fixed.key = null; land.key = null
+        glGenBuffers(4, ids, 0); sky.id = ids[3]; sky.key = null; fixed.id = ids[0]; moving.id = ids[1]; land.id = ids[2]; fixed.key = null; land.key = null
         bgProg = program(BG_VS, BG_FS); prog = program(VS, FS)
     }
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) { w = width; h = height; glViewport(0, 0, w, h) }
@@ -131,7 +148,7 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
                 Stage.SCAN -> { val a = anchor
                     if (ok && a != null) { fieldMatrix(a.pose); scan(f, s, a); drawWorld(emptyList(), null) }
                     ui = Ui(stage, ok, coverage = coverage) }
-                Stage.PLAY -> { val g = game; val a = anchor; if (g != null && a != null) battle(g, a, ok, dt) }
+                Stage.PLAY -> { val g = game; val a = anchor; if (g != null && a != null) { if (inside) firstPerson(g, if (ok) cam.pose else null, dt) else battle(g, a, ok, dt) } }
             }
         } catch (e: CameraNotAvailableException) { Log.w("TableBots", "camera", e) }
         onFrame()
@@ -183,10 +200,38 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
             if (aiming && g.myTurn) direction(aimX, aimY)?.let { aimed = g.aimLine(aimDir[0], aimDir[1], it) }
             drawWorld(aimed, g)
         }
-        val tags = if (!ok) emptyList() else g.bots.filter { !it.dead }.mapNotNull { b -> onScreen(b.p.x, b.showY + (if (b.boss) 3.8f else 1.8f), b.p.z)?.let { Tag(it[0], it[1], "${b.name} ${b.hp}", if (b.boss) Game.BOSS_COLOR else Game.TEAM_COLOR[b.team], b === g.bot) } }
+        publish(g, ok, null)
+    }
+
+    /** Needs no view of the real room, so it can be played sitting down. */
+    private fun firstPerson(g: Game, pose: Pose?, dt: Float) {
+        // turning the phone turns the robot's head, on top of swiping
+        val now = pose?.let { val z = it.zAxis; val y = it.yAxis; floatArrayOf(atan2(y[0] - z[0], y[2] - z[2]), asin((-z[1]).coerceIn(-1f, 1f))) }
+        val was = phone; phone = now
+        if (now != null && was != null) { var d = now[0] - was[0]; if (d > PI_F) d -= 2 * PI_F; if (d < -PI_F) d += 2 * PI_F; if (abs(d) < .5f) eye.turn(-d, now[1] - was[1]) }
+        direction(walkX, walkY)?.let { g.move(aimDir[0] * (.3f + it), aimDir[1] * (.3f + it), dt) }
+        repeat(3) { g.tick(dt / 3) }
+        eye.update(g, dt)
+        val mine = eye.inside(g)
+        held = if (aiming && g.myTurn) held + dt else if (g.myTurn) held else 0f
+        if (mine && g.phase == Phase.PLAY) g.bot.yaw = eye.yaw
+        val dots = if (held > 0f && mine) g.aimLine(sin(eye.yaw), cos(eye.yaw), power(), eye.pitch).drop(1) else emptyList()
+        Matrix.setLookAtM(view, 0, eye.p.x, eye.p.y, eye.p.z, eye.look.x, eye.look.y, eye.look.z, 0f, 1f, 0f); Matrix.setIdentityM(model, 0)
+        Matrix.perspectiveM(proj, 0, 72f, w / h.toFloat(), .06f, 260f)
+        glClearColor(.55f, .82f, .96f, 1f); glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
+        drawFixed(sky, terrain) { Scene.outside(terrain, it) }
+        drawFixed(fixed, terrain) { Scene.land(terrain, it); Scene.bricks(terrain, it); Scene.ring(terrain, it) }
+        moving.mesh.clear(); Scene.actors(g, moving.mesh, clock, dots, if (mine) eye else null); if (mine) Scene.launcher(g, eye, moving.mesh, if (held > 0f) power() else 0f)
+        upload(moving, GL_STREAM_DRAW); draw(moving)
+        publish(g, true, if (mine) g.bot else null)
+    }
+
+    private fun publish(g: Game, ok: Boolean, self: Bot?) {
+        val tags = if (!ok) emptyList() else g.bots.filter { !it.dead && it !== self }.mapNotNull { b -> onScreen(b.p.x, b.showY + (if (b.boss) 3.8f else 1.8f), b.p.z)?.let { Tag(it[0], it[1], "${b.name} ${b.hp}", if (b.boss) Game.BOSS_COLOR else Game.TEAM_COLOR[b.team], b === g.bot) } }
         val pops = if (!ok) emptyList() else g.pops.mapNotNull { p -> onScreen(p.p.x, p.p.y + p.t, p.p.z)?.let { Tag(it[0], it[1], p.text, 0xffffff, false) } }
         ui = Ui(stage, ok, tags = tags, pops = pops, health = FloatArray(2) { t -> g.alive(t).sumOf { it.hp } / g.bots.filter { it.team == t }.sumOf { it.maxHp }.toFloat() }, clock = g.clock.toInt(), say = g.say,
-            mine = g.myTurn, sheep = g.shot?.gun == Gun.SHEEP && !g.computer[g.team], over = g.phase == Phase.OVER, gun = g.gun, pull = g.pull, ammo = g.ammo[g.team].copyOf())
+            mine = g.myTurn, sheep = g.shot?.gun == Gun.SHEEP && !g.computer[g.team], over = g.phase == Phase.OVER, gun = g.gun, pull = g.pull, ammo = g.ammo[g.team].copyOf(),
+            inside = inside, eyes = self != null, charge = if (held > 0f) power() else 0f)
     }
 
     private fun onScreen(x: Float, y: Float, z: Float): FloatArray? {
@@ -241,6 +286,7 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
 
     private companion object {
         const val PREVIEW = "preview"
+        const val PI_F = Math.PI.toFloat()
         fun floats(a: FloatArray): FloatBuffer = ByteBuffer.allocateDirect(a.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(a); rewind() }
         const val BG_VS = "#version 300 es\nlayout(location=0) in vec2 p; layout(location=1) in vec2 t; out vec2 uv; void main(){ uv=t; gl_Position=vec4(p,0.,1.); }"
         const val BG_FS = "#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\nprecision mediump float; uniform samplerExternalOES s; in vec2 uv; out vec4 o; void main(){ o=vec4(texture(s,uv).rgb,1.); }"

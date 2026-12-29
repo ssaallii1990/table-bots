@@ -108,6 +108,27 @@ object Scene {
         }
     }
 
+    /** What the robots see beyond the scan: a floor to walk on, sea all round, clouds and a sun. */
+    fun outside(t: Terrain, m: Mesh) {
+        m.at(); val r = t.radius; val k = ceil(r).toInt()
+        for (i in -k until k) for (j in -k until k) {
+            val x = i + .5f; val z = j + .5f; if (hypot(x, z) > r + .2f) continue
+            m.quad(floatArrayOf(x - .5f, -.02f, z + .5f, x + .5f, -.02f, z + .5f, x + .5f, -.02f, z - .5f, x - .5f, -.02f, z - .5f), 0f, 1f, 0f, if ((i + j) and 1 == 0) 0xe8cf94 else 0xdfc385)
+        }
+        for (i in 0 until 48) { val a = 2 * PI.toFloat() * i / 48; val b = 2 * PI.toFloat() * (i + 1) / 48; val q = r + .16f
+            m.quad(floatArrayOf(cos(a) * q, -3f, sin(a) * q, cos(b) * q, -3f, sin(b) * q, cos(b) * q, 0f, sin(b) * q, cos(a) * q, 0f, sin(a) * q), cos(a), 0f, sin(a), 0xb98d52) }
+        m.disc(0f, -3f, 0f, 150f, 0x2f9fd0, 1f, 40)
+        for (i in 0 until 14) { val a = i * 2.4f; val d = 55f + i % 4 * 12; val y = 20f + i % 5 * 5; for (q in -1..1) m.ball(cos(a) * d - sin(a) * q * 5, y - abs(q), sin(a) * d + cos(a) * q * 5, 5f - abs(q) * 1.4f, 0xffffff, 1f, 10) }
+        m.ball(52f, 66f, 40f, 7f, 0xfff0a0, 1f, 16)
+    }
+
+    /** The robot's own launcher, seen from inside its head. */
+    fun launcher(g: Game, e: Eye, m: Mesh, charge: Float) {
+        val s = g.bot.size; m.at(e.p.x, e.p.y, e.p.z, e.yaw, -e.pitch, s)
+        val z = .62f - charge * .1f; val c = Game.TEAM_COLOR[g.team]
+        m.box(-.17f, -.36f, z - .1f, .1f, .1f, .3f, c); m.tube(-.17f, -.34f, z + .15f, .045f, .06f, .3f, 0xf4f1ea, 14); m.box(-.17f, -.28f, z + .22f, .02f, .04f, .02f, 0xffc92b)
+    }
+
     fun ring(t: Terrain, m: Mesh) {
         m.at(); val k = 96
         for (i in 0 until k) { val a = 2 * PI.toFloat() * i / k; val b = 2 * PI.toFloat() * (i + 1) / k; val r = t.radius; val q = r + .16f
@@ -115,20 +136,21 @@ object Scene {
     }
 
     /** Everything that moves. [time] drives the wobbles. */
-    fun actors(g: Game, m: Mesh, time: Float, aim: List<Vec>) {
+    fun actors(g: Game, m: Mesh, time: Float, aim: List<Vec>, inside: Eye? = null) {
         val t = g.terrain
         m.at()
         fun shadow(p: Vec, r: Float) { val h = t.h(p.x, p.z); if (h != VOID) m.disc(p.x, h + .03f, p.z, r, 0, .32f) }
         for (b in g.bots) if (!b.dead && b.fall == 0f) shadow(b.p, .55f * b.size)
         g.shot?.let { shadow(it.p, .3f) }
-        for (b in g.bots) if (!b.dead) robot(m, b, time, b === g.bot)
+        for (b in g.bots) if (!b.dead && (inside == null || b !== g.bot)) robot(m, b, time, b === g.bot)
         val a = g.bot
-        if (!a.dead && (g.phase == Phase.READY || g.phase == Phase.PLAY)) { m.at(a.p.x, a.showY + (if (a.boss) 4.2f else 2.1f) + sin(time * 5) * .12f, a.p.z, time * 2, PI.toFloat() / 2); m.tube(0f, 0f, 0f, .24f, 0f, .42f, 0xffc92b, 4) }
+        if (inside == null && !a.dead && (g.phase == Phase.READY || g.phase == Phase.PLAY)) { m.at(a.p.x, a.showY + (if (a.boss) 4.2f else 2.1f) + sin(time * 5) * .12f, a.p.z, time * 2, PI.toFloat() / 2); m.tube(0f, 0f, 0f, .24f, 0f, .42f, 0xffc92b, 4) }
         m.at(); for (d in aim) m.ball(d.x, d.y, d.z, .09f, 0xffffff, 1f, 6)
         g.shot?.let { s ->
             val yaw = atan2(s.v.x, s.v.z)
             when (s.gun) {
                 Gun.METEOR -> { m.at(s.p.x, s.p.y, s.p.z, yaw, s.t * 9); m.tube(0f, 0f, 0f, .08f, .08f, .5f, 0xe8372c); m.ball(0f, 0f, .3f, .14f + .05f * sin(time * 30), 0xfff27a, 1f, 6) }
+                Gun.PARTY -> { m.at(s.p.x, s.p.y, s.p.z, yaw, s.t * 9); m.ball(0f, 0f, 0f, .27f, 0xff5fa8); m.box(0f, 0f, 0f, .5f, .12f, .12f, 0xffc92b); m.box(0f, 0f, 0f, .12f, .5f, .12f, 0x27b3c4) }
                 Gun.ROCKET -> { m.at(s.p.x, s.p.y, s.p.z, yaw, -atan2(s.v.y, hypot(s.v.x, s.v.z))); m.tube(0f, 0f, 0f, .14f, .14f, .5f, 0xf4f1ea); m.tube(0f, 0f, .37f, .14f, 0f, .25f, 0xe8372c); m.ball(0f, 0f, -.32f, .1f + .05f * sin(time * 40), 0xffb52e, 1f, 6) }
                 Gun.BOMB -> { m.at(s.p.x, s.p.y, s.p.z, yaw, s.t * 8); m.ball(0f, 0f, 0f, .26f, 0x24222e); m.box(0f, .28f, 0f, .12f, .12f, .12f, 0xffc92b) }
                 else -> { m.at(s.p.x, s.p.y, s.p.z, yaw); m.ball(0f, .46f, 0f, .34f, 0xf4f1ea); m.ball(0f, .48f, -.25f, .29f, 0xf4f1ea); m.box(0f, .56f, .4f, .28f, .28f, .3f, 0x34323f)
@@ -136,11 +158,17 @@ object Scene {
             }
         }
         m.at()
-        for (d in g.rain) if (d.wait <= 0) { m.ball(d.p.x, d.p.y, d.p.z, .34f, 0x5a3a2a, 1f, 8); for (k in 1..4) m.ball(d.p.x - d.v.x * k * .025f, d.p.y - d.v.y * k * .025f, d.p.z - d.v.z * k * .025f, .34f - k * .06f, if (k < 3) 0xff7f2a else 0xffc92b, .9f - k * .15f, 6) }
+        for (d in g.rain) if (d.gun == Gun.PARTY) m.ball(d.p.x, d.p.y, d.p.z, .17f, 0xff5fa8, 1f, 8) else if (d.wait <= 0) { m.ball(d.p.x, d.p.y, d.p.z, .34f, 0x5a3a2a, 1f, 8); for (k in 1..4) m.ball(d.p.x - d.v.x * k * .025f, d.p.y - d.v.y * k * .025f, d.p.z - d.v.z * k * .025f, .34f - k * .06f, if (k < 3) 0xff7f2a else 0xffc92b, .9f - k * .15f, 6) }
         for (b in g.bits) { m.at(b.p.x, b.p.y, b.p.z, b.t * 6, b.t * 8, (3 - b.t * 1.5f).coerceIn(0f, 1f)); m.box(0f, 0f, 0f, .2f, .2f, .2f, b.color) }
         m.at()
         for (b in g.blasts) { val r = b.r * sqrt(b.t) * .9f; m.ball(b.p.x, b.p.y, b.p.z, r * .7f, 0xfff0a0, 1 - b.t, 14); m.ball(b.p.x, b.p.y, b.p.z, r, 0xff9d2a, (1 - b.t) * .7f, 14) }
-        g.beam?.let { b -> for (k in 0..2) { var q = (b.t * 1.6f + k / 3f) % 1f; if (b.pull) q = 1 - q; val r = .6f + q * 6.4f; val a0 = atan2(b.dz, b.dx)
+        g.ray?.let { r ->
+            val dx = r.b.x - r.a.x; val dy = r.b.y - r.a.y; val dz = r.b.z - r.a.z; val flat = hypot(dx, dz); val l = sqrt(flat * flat + dy * dy)
+            if (r.gun == Gun.LASER) { m.at((r.a.x + r.b.x) / 2, (r.a.y + r.b.y) / 2, (r.a.z + r.b.z) / 2, atan2(dx, dz), -atan2(dy, flat)); val w = .09f * (1 - r.t / .6f) + .01f; m.tube(0f, 0f, 0f, w, w, l, 0xff3b5c); m.tube(0f, 0f, 0f, w * .4f, w * .4f, l + .02f, 0xffffff) }
+            else { val k = sin((r.t / .6f).coerceIn(0f, 1f) * PI.toFloat()); m.at(r.a.x + dx * k, r.a.y, r.a.z + dz * k, atan2(dx, dz), 0f, l / 1.6f); m.ball(0f, 0f, 0f, .32f, 0xe8372c, 1f, 12); m.box(0f, 0f, -.32f, .3f, .3f, .2f, 0xf4f1ea); m.box(-.24f, .14f, 0f, .16f, .16f, .26f, 0xe8372c) }
+            m.at()
+        }
+        g.beam?.let { b -> for (k in 0..2) { var q = (b.t * 1.6f + k / 3f) % 1f; if (b.pull) q = 1 - q; val r = .6f + q * (Gun.MAGNET.blast - .6f); val a0 = atan2(b.dz, b.dx)
             for (i in -6..6) m.ball(b.by.p.x + cos(a0 + i * .11f) * r, b.by.p.y + .7f, b.by.p.z + sin(a0 + i * .11f) * r, .11f, 0x7de3ff, .9f, 6) } }
     }
 

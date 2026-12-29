@@ -129,26 +129,34 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
             val l = (bw - 8 * dp) * u.health[t]; val a = if (t == 0) x + 4 * dp else x + bw - 4 * dp - l; fill.color = if (t == 0) RED else BLUE; if (l > 1) c.drawRoundRect(RectF(a, y + 12 * dp, a + l, y + 30 * dp), 9 * dp, 9 * dp, fill) }
         fill.color = INK; c.drawRoundRect(RectF(w / 2 - 30 * dp, y, w / 2 + 30 * dp, y + 44 * dp), 14 * dp, 14 * dp, fill); text.color = WHITE; text.textSize = 24 * dp; c.drawText("${u.clock}", w / 2, y + 31 * dp, text)
         button(c, w - 84 * dp, y + 54 * dp, 72 * dp, 44 * dp, "Menu", size = 14f) { gl { r.menu() } }
-        button(c, 12 * dp, y + 54 * dp, 104 * dp, 44 * dp, if (r.grass) "Hide grass" else "Show grass", size = 14f) { r.grass = !r.grass }
+        button(c, w / 2 - 74 * dp, y + 54 * dp, 148 * dp, 44 * dp, if (u.inside) "See my room" else "Be the robot", SUN, size = 15f) { release(); gl { r.swapView() } }
+        if (!u.inside) button(c, 12 * dp, y + 54 * dp, 92 * dp, 44 * dp, if (r.grass) "Hide grass" else "Show grass", size = 14f) { r.grass = !r.grass }
         big(c, if (u.tracking) u.say else "Move the phone slowly", w / 2, height * .3f, 40f)
+        if (u.inside && u.eyes && u.mine) { // crosshair, and the power bar while Fire is held
+            val cy = height / 2f; line.color = WHITE; c.drawCircle(w / 2, cy, 13 * dp, line); line.color = INK; fill.color = WHITE; c.drawCircle(w / 2, cy, 2.5f * dp, fill)
+            if (u.charge > 0) { fill.color = INK; c.drawRoundRect(RectF(w / 2 - 80 * dp, cy + 34 * dp, w / 2 + 80 * dp, cy + 54 * dp), 10 * dp, 10 * dp, fill); fill.color = if (u.charge > .8f) RED else SUN; c.drawRoundRect(RectF(w / 2 - 76 * dp, cy + 38 * dp, w / 2 - 76 * dp + 152 * dp * u.charge, cy + 50 * dp), 6 * dp, 6 * dp, fill) }
+        }
         if (u.over) {
             button(c, 28 * dp, h - 150 * dp, w - 56 * dp, 60 * dp, "Play again here", SUN, size = 22f) { gl { r.startBattle() } }
             button(c, 28 * dp, h - 82 * dp, w - 56 * dp, 52 * dp, "Find a new battlefield") { gl { r.choosePlace(metres, mode, skill) } }
         } else if (u.sheep) button(c, w / 2 - 90 * dp, h - 110 * dp, 180 * dp, 68 * dp, "Boom now!", SUN, size = 24f) { gl { r.withGame { boomNow() } } }
         if (!u.mine) { release(); return }
-        val gw = (w - 48 * dp) / Gun.entries.size
-        for (g in Gun.entries) { val i = g.ordinal; val gx = 12 * dp + i * (gw + 6 * dp); val gy = h - 236 * dp; val left = u.ammo[i]
-            button(c, gx, gy, gw, 52 * dp, if (g == Gun.MAGNET) (if (u.pull) "Magnet\npull" else "Magnet\npush") else g.label, if (g == u.gun) SUN else PAPER, size = 14f, live = left > 0) { gl { r.withGame { pick(g) } } }
+        val gw = (w - 42 * dp) / 4
+        for (g in Gun.entries) { val i = g.ordinal; val gx = 12 * dp + i % 4 * (gw + 6 * dp); val gy = h - (if (i < 4) 268 else 218) * dp; val left = u.ammo[i]
+            button(c, gx, gy, gw, 44 * dp, if (g == Gun.MAGNET) (if (u.pull) "Magnet pull" else "Magnet push") else g.label, if (g == u.gun) SUN else PAPER, size = 14f, live = left > 0) { gl { r.withGame { pick(g) } } }
             if (left in 1..9) { fill.color = INK; c.drawCircle(gx + gw - 6 * dp, gy, 11 * dp, fill); text.color = WHITE; text.textSize = 13 * dp; c.drawText("$left", gx + gw - 6 * dp, gy + 5 * dp, text) } }
-        text.textSize = 14 * dp; val tw = text.measureText(u.gun.tip) / 2 + 12 * dp; fill.color = INK; c.drawRoundRect(RectF(w / 2 - tw, h - 280 * dp, w / 2 + tw, h - 252 * dp), 12 * dp, 12 * dp, fill); text.color = WHITE; c.drawText(u.gun.tip, w / 2, h - 261 * dp, text)
+        val tip = if (!u.inside) u.gun.tip else if (u.gun == Gun.SHEEP || u.gun == Gun.MAGNET || u.gun == Gun.LASER || u.gun == Gun.PUNCH) "Swipe to look, then tap Fire" else "Swipe to look. Hold Fire for more power"
+        text.textSize = 14 * dp; val tw = text.measureText(tip) / 2 + 12 * dp; fill.color = INK; c.drawRoundRect(RectF(w / 2 - tw, h - 308 * dp, w / 2 + tw, h - 280 * dp), 12 * dp, 12 * dp, fill); text.color = WHITE; c.drawText(tip, w / 2, h - 289 * dp, text)
         stick(c, walk, 86 * dp, h - 90 * dp, 0x991d1a2b.toInt(), "Walk"); stick(c, aim, w - 86 * dp, h - 90 * dp, 0x99e8372c.toInt(), "Fire")
         button(c, w / 2 - 34 * dp, h - 100 * dp, 68 * dp, 64 * dp, "Jump", SUN) { gl { r.withGame { jump(hypot(walk.x, walk.y) > .2f) } } }
     }
     private fun stick(c: Canvas, s: Stick, x: Float, y: Float, color: Int, label: String) {
         s.c[0] = x; s.c[1] = y; fill.color = color; c.drawCircle(x, y, STICK * dp, fill); line.color = WHITE; c.drawCircle(x, y, STICK * dp, line); line.color = INK
-        fill.color = WHITE; val kx = x + s.x * 44 * dp; val ky = y + s.y * 44 * dp; c.drawCircle(kx, ky, 31 * dp, fill); text.color = INK; text.textSize = 16 * dp; c.drawText(label, kx, ky + 6 * dp, text)
+        fill.color = WHITE; val still = s === aim && r.inside; val kx = x + if (still) 0f else s.x * 44 * dp; val ky = y + if (still) 0f else s.y * 44 * dp; c.drawCircle(kx, ky, 31 * dp, fill); text.color = INK; text.textSize = 16 * dp; c.drawText(label, kx, ky + 6 * dp, text)
     }
 
+    private var lookId = -1; private var lookX = 0f; private var lookY = 0f
+    private fun look(x: Float, y: Float) { val a = (x - lookX) / width * 3.2f; val b = (lookY - y) / width * 2.4f; lookX = x; lookY = y; gl { r.turn(a, b) } }
     private fun release() { for (s in arrayOf(walk, aim)) { s.id = -1; s.x = 0f; s.y = 0f }; push() }
     private fun push() { r.walkX = walk.x; r.walkY = walk.y; r.aimX = aim.x; r.aimY = aim.y; r.aiming = aim.id >= 0 }
     private fun drag(s: Stick, x: Float, y: Float) { val m = if (s === aim) 95 * dp else 55 * dp; var a = (x - s.c[0]) / m; var b = (y - s.c[1]) / m; val l = hypot(a, b); if (l > 1) { a /= l; b /= l }; s.x = a; s.y = b }
@@ -160,11 +168,12 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val b = buttons.lastOrNull { it.box.contains(x, y) }
                 val s = if (u.stage == Stage.PLAY && u.mine) arrayOf(walk, aim).firstOrNull { it.id < 0 && hypot(x - it.c[0], y - it.c[1]) < STICK * dp } else null
-                if (b != null) b.tap() else if (s != null) { s.id = id; drag(s, x, y) } else if (u.stage == Stage.SCAN) gl { r.tapHill(x, y) }
+                if (b != null) b.tap() else if (s != null) { s.id = id; drag(s, x, y); if (s === aim && r.inside) { lookId = id; lookX = x; lookY = y } }
+                else if (u.stage == Stage.PLAY && r.inside) { if (lookId < 0) { lookId = id; lookX = x; lookY = y } } else if (u.stage == Stage.SCAN) gl { r.tapHill(x, y) }
             }
-            MotionEvent.ACTION_MOVE -> for (k in 0 until e.pointerCount) for (s in arrayOf(walk, aim)) if (s.id == e.getPointerId(k)) drag(s, e.getX(k), e.getY(k))
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> for (s in arrayOf(walk, aim)) if (s.id == id) { val ax = s.x; val ay = s.y; s.id = -1; s.x = 0f; s.y = 0f; if (s === aim) gl { r.aim(ax, ay) } }
-            MotionEvent.ACTION_CANCEL -> release()
+            MotionEvent.ACTION_MOVE -> for (k in 0 until e.pointerCount) { if (e.getPointerId(k) == lookId) look(e.getX(k), e.getY(k)); for (s in arrayOf(walk, aim)) if (s.id == e.getPointerId(k)) drag(s, e.getX(k), e.getY(k)) }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> { if (id == lookId) lookId = -1; for (s in arrayOf(walk, aim)) if (s.id == id) { val ax = s.x; val ay = s.y; s.id = -1; s.x = 0f; s.y = 0f; if (s === aim) { if (r.inside) gl { r.letGo() } else gl { r.aim(ax, ay) } } } }
+            MotionEvent.ACTION_CANCEL -> { lookId = -1; release() }
         }
         push(); invalidate(); return true
     }

@@ -94,6 +94,54 @@ class CoreTest {
         while (g.phase == Phase.SHOT && n++ < 900) { g.tick(1 / 60f); most = maxOf(most, g.rain.size) }
         assertEquals(Game.METEORS, most); assertTrue(g.rain.isEmpty() && g.phase == Phase.SETTLE); assertEquals(0, g.ammo[0][Gun.METEOR.ordinal])
     }
+    @Test fun firstPersonLooksAndShootsStraight() {
+        val t = Terrain(10f); val g = Game(t, booleanArrayOf(false, true), 1, Random(4)); val e = Eye()
+        repeat(100) { g.tick(1 / 60f) }; e.update(g, .02f); assertTrue(g.myTurn && e.inside(g))
+        val foe = g.alive(1).minBy { hypot(it.p.x - g.bot.p.x, it.p.z - g.bot.p.z) }; val d = hypot(foe.p.x - e.p.x, foe.p.z - e.p.z)
+        assertEquals("faces the nearest enemy", 1f, ((foe.p.x - e.p.x) * sin(e.yaw) + (foe.p.z - e.p.z) * cos(e.yaw)) / d, .01f)
+        assertEquals(1.05f, e.p.y, .1f)
+        val x = e.look.x; val z = e.look.z; e.turn(.3f, 0f); e.update(g, .02f) // right of forward is (-cos, sin)
+        assertTrue("turned right", (e.look.x - x) * -cos(e.yaw) + (e.look.z - z) * sin(e.yaw) > .2f)
+        e.turn(-.3f, .1f); e.update(g, .02f)
+        g.playerFire(sin(e.yaw), cos(e.yaw), 1f, e.pitch); var n = 0; while (g.phase != Phase.AFTER && n++ < 900) { g.tick(1 / 60f); e.update(g, 1 / 60f) }
+        assertTrue("hit the enemy in front", foe.hp < 100 || foe.dead)
+        while (!g.computer[g.team] && n++ < 2000) g.tick(1 / 60f); e.update(g, .02f)
+        assertFalse(e.inside(g)); assertTrue("spectator above ground", e.p.y > 1f)
+    }
+    /** Dumps first-person pictures as triangles, to check by eye. Runs only when EYE_OUT is set. */
+    @Test fun firstPersonPictures() {
+        val dir = System.getenv("EYE_OUT"); org.junit.Assume.assumeNotNull(dir); val json = ArrayList<String>()
+        for (k in 1..4) {
+            val t = Room.scanned(k); t.buildForts(Random(k)); val g = Game(t, booleanArrayOf(false, true), 1, Random(k), k == 4); val e = Eye(); repeat(100) { g.tick(1 / 60f) }; e.update(g, .02f)
+            if (k > 1) e.turn(0f, .12f); e.update(g, .02f); val m = Mesh(); Scene.outside(t, m); Scene.land(t, m); Scene.bricks(t, m); Scene.ring(t, m)
+            Scene.actors(g, m, 0f, if (k > 1) g.aimLine(sin(e.yaw), cos(e.yaw), .6f, e.pitch).drop(1) else emptyList(), e); Scene.launcher(g, e, m, .5f)
+            val b = java.nio.ByteBuffer.allocate(m.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN); b.asFloatBuffer().put(m.data, 0, m.size); java.io.File(dir, "e$k.bin").writeBytes(b.array())
+            json += "[${e.p.x},${e.p.y},${e.p.z},${e.look.x},${e.look.y},${e.look.z}]"
+        }
+        java.io.File(dir, "eye.json").writeText(json.toString())
+    }
+    private fun duel(gap: Float): Game { // red at the middle, one blue [gap] away along +x, nobody else
+        val g = Game(Terrain(15f), booleanArrayOf(false, false), 1, Random(2)); repeat(100) { g.tick(1 / 60f) }
+        val foe = g.alive(1).first(); g.bots.forEach { if (it !== g.bot && it !== foe) it.dead = true }
+        g.bot.p.set(0f, 0f, 0f); foe.p.set(gap, 0f, 0f); return g
+    }
+    private fun settle(g: Game) { var n = 0; while (g.phase != Phase.AFTER && n++ < 1200) g.tick(1 / 60f); assertEquals(Phase.AFTER, g.phase) }
+    @Test fun magnetIsAShoveNotACannon() {
+        for (gap in arrayOf(1f, 2f, 3f, 4.3f)) { val g = duel(gap); val foe = g.alive(1).first(); g.pick(Gun.MAGNET); g.playerFire(1f, 0f, 1f); settle(g)
+            val far = foe.p.x - gap; println("magnet from $gap moves $far"); assertTrue("moved $far", far in .5f..3f) }
+        val g = duel(5f); g.pick(Gun.MAGNET); g.playerFire(1f, 0f, 1f); settle(g); assertEquals("out of range", 5f, g.alive(1).first().p.x, .01f)
+    }
+    @Test fun directHitsDoNotCrossTheRoom() {
+        for (g0 in arrayOf(Gun.ROCKET, Gun.LASER)) { val g = duel(3f); val foe = g.alive(1).first(); g.pick(g0); g.playerFire(1f, 0f, 1f, 0f); settle(g)
+            println("$g0 throws ${foe.p.x - 3}"); assertTrue(!foe.dead && foe.p.x - 3 < 8.5f) }
+    }
+    @Test fun newWeaponsWork() {
+        var g = duel(8f); g.pick(Gun.LASER); g.playerFire(1f, 0f, 1f); assertNotNull(g.ray); settle(g); assertTrue("laser ${g.alive(1).first().hp}", g.alive(1).first().hp in 40..80)
+        g = duel(8f); g.terrain.addHill(4f, 0f); g.pick(Gun.LASER); g.playerFire(1f, 0f, 1f); settle(g); assertEquals("a hill stops the laser", 100, g.alive(1).first().hp)
+        g = duel(1.4f); g.pick(Gun.PUNCH); g.playerFire(1f, 0f, 1f); settle(g); assertEquals(60, g.alive(1).first().hp)
+        g = duel(4f); g.pick(Gun.PUNCH); g.playerFire(1f, 0f, 1f); settle(g); assertEquals("too far to punch", 100, g.alive(1).first().hp)
+        g = duel(8f); g.pick(Gun.PARTY); g.playerFire(1f, 0f, .4f); var most = 0; var n = 0; while (g.phase == Phase.SHOT && n++ < 900) { g.tick(1 / 60f); most = maxOf(most, g.rain.size) }; assertEquals(Game.LITTLE, most); settle(g)
+    }
     @Test fun planesAloneMakeATable() {
         val t = Terrain(10f); val s = Scanner(t); s.plane(floatArrayOf(1f, 1f, 6f, 1f, 6f, 5f, 1f, 5f), 4f); s.finish()
         assertEquals(4f, t.h(3f, 3f), .01f); assertEquals(0f, t.h(-3f, 3f), 0f)

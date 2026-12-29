@@ -15,7 +15,10 @@ enum class Gun(val label: String, val lift: Float, val ammo: Int, val blast: Flo
     BOMB("Bomb", .95f, 99, 2.4f, 55, "Boing! It explodes after 3 seconds"),
     SHEEP("Sheep", 0f, 2, 2.8f, 65, "Pick a direction and set the sheep free"),
     METEOR("Meteors", .7f, 1, 2.1f, 25, "Throw the flare, then look up!"),
-    MAGNET("Magnet", 0f, 3, 7f, 8, "Tap the magnet again to swap push and pull"),
+    MAGNET("Magnet", 0f, 2, 4.5f, 8, "Tap the magnet again to swap push and pull"),
+    LASER("Laser", 0f, 2, .9f, 40, "Straight and fast. Walls stop it"),
+    PARTY("Party bomb", .85f, 2, 1.5f, 24, "Bursts into 5 little bombs"),
+    PUNCH("Mega punch", 0f, 2, 1.9f, 40, "Get close, then POW!"),
 }
 
 class Bot(val team: Int, val name: String, val boss: Boolean = false) {
@@ -29,8 +32,10 @@ class Bot(val team: Int, val name: String, val boss: Boolean = false) {
 }
 
 class Shot(val gun: Gun, val by: Bot, val p: Vec, val v: Vec) { var t = 0f }
-/** One falling meteor; [wait] seconds before it drops. */
-class Drop(val p: Vec, val v: Vec, var wait: Float)
+/** One falling meteor or little party bomb; [wait] seconds before it drops. */
+class Drop(val p: Vec, val v: Vec, var wait: Float, val gun: Gun = Gun.METEOR)
+/** The laser's light, or the punch's fist, from [a] to [b]. */
+class Ray(val a: Vec, val b: Vec, val gun: Gun) { var t = 0f }
 class Bit(val p: Vec, val v: Vec, val color: Int) { var t = 0f }
 class Blast(val p: Vec, val r: Float) { var t = 0f }
 class Pop(val p: Vec, val text: String) { var t = 0f }
@@ -43,6 +48,7 @@ enum class Snd { FIRE, BOOM, JUMP, ZAP, FALL, BAA, WIN }
 class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, private val rng: Random = Random.Default, val boss: Boolean = false, names: List<String> = NAMES, private val sound: (Snd) -> Unit = {}) {
     val bots = ArrayList<Bot>(); val bits = ArrayList<Bit>(); val blasts = ArrayList<Blast>(); val pops = ArrayList<Pop>()
     val rain = ArrayList<Drop>()
+    var ray: Ray? = null
     var shot: Shot? = null; var beam: Beam? = null
     var phase = Phase.READY; var team = 0; lateinit var bot: Bot
     var gun = Gun.ROCKET; var pull = false; var clock = TURN; var say = ""
@@ -98,19 +104,23 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
         val s = if (running) 1.4f else 2.2f
         bot.ground = false; bot.p.y += .05f; bot.v.set(sin(bot.yaw) * s, 6.4f, cos(bot.yaw) * s); sound(Snd.JUMP)
     }
-    fun playerFire(dx: Float, dz: Float, power: Float) { if (myTurn) fire(dx, dz, power) }
+    /** [lift] is the angle up or down; null uses the weapon's usual throw. */
+    fun playerFire(dx: Float, dz: Float, power: Float, lift: Float? = null) { if (myTurn) fire(dx, dz, power, lift) }
     fun boomNow() { val s = shot ?: return; if (s.gun == Gun.SHEEP && !computer[team]) s.t = 99f }
 
-    private fun fire(dx: Float, dz: Float, power: Float) {
+    private fun fire(dx: Float, dz: Float, power: Float, lift: Float? = null) {
         bot.yaw = atan2(dx, dz); ammo[team][gun.ordinal]--; go(Phase.SHOT)
-        if (gun == Gun.MAGNET) magnet(dx, dz) else { shot = launch(bot, gun, dx, dz, power); sound(if (gun == Gun.SHEEP) Snd.BAA else Snd.FIRE) }
+        if (gun == Gun.MAGNET) magnet(dx, dz) else if (gun == Gun.LASER) laser(dx, dz, lift ?: 0f) else if (gun == Gun.PUNCH) punch(dx, dz) else { shot = launch(bot, gun, dx, dz, power, lift); sound(if (gun == Gun.SHEEP) Snd.BAA else Snd.FIRE) }
     }
 
     /** Where the shot would go: dots for the aiming line. */
-    fun aimLine(dx: Float, dz: Float, power: Float): List<Vec> {
+    fun aimLine(dx: Float, dz: Float, power: Float, lift: Float? = null): List<Vec> {
         bot.yaw = atan2(dx, dz)
         if (gun == Gun.MAGNET) return List(16) { Vec(bot.p.x + dx * (it + 1) * .42f, bot.p.y + .7f, bot.p.z + dz * (it + 1) * .42f) }
-        val s = launch(bot, gun, dx, dz, power); val out = ArrayList<Vec>()
+        if (gun == Gun.LASER) { val r = trace(bot, dx, dz, lift ?: 0f); val o = muzzle(bot, dx, dz); val d = dist(o, r.first)
+            return List(16) { val k = min(1f, (it + 1) * .7f / max(.1f, d)); Vec(o.x + (r.first.x - o.x) * k, o.y + (r.first.y - o.y) * k, o.z + (r.first.z - o.z) * k) } }
+        if (gun == Gun.PUNCH) return List(5) { Vec(bot.p.x + dx * (it + 1) * .38f * bot.size, bot.p.y + .6f * bot.size, bot.p.z + dz * (it + 1) * .38f * bot.size) }
+        val s = launch(bot, gun, dx, dz, power, lift); val out = ArrayList<Vec>()
         repeat(16) { repeat(4) { if (step(s, .022f) != 0) return out }; out += s.p.copy() }
         return out
     }
@@ -122,7 +132,9 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
         val s = 2.6f * min(l, 1f) * dt / l; val nx = b.p.x + dx * s; val nz = b.p.z + dz * s
         for ((px, pz) in arrayOf(nx to nz, nx to b.p.z, b.p.x to nz)) {
             val h = terrain.h(px, pz)
-            if (h <= b.p.y + CLIMB * b.size && bots.none { it !== b && !it.dead && hypot(it.p.x - px, it.p.z - pz) < .4f * (it.size + b.size) && hypot(it.p.x - px, it.p.z - pz) < hypot(it.p.x - b.p.x, it.p.z - b.p.z) && abs(it.p.y - b.p.y) < 1f }) {
+            // keep a little space from walls, so eyes inside the robot never poke through them
+            val wall = terrain.h(px + dx / l * NOSE, pz + dz / l * NOSE)
+            if (h <= b.p.y + CLIMB * b.size && wall <= max(h, b.p.y) + CLIMB * b.size && bots.none { it !== b && !it.dead && hypot(it.p.x - px, it.p.z - pz) < .4f * (it.size + b.size) && hypot(it.p.x - px, it.p.z - pz) < hypot(it.p.x - b.p.x, it.p.z - b.p.z) && abs(it.p.y - b.p.y) < 1f }) {
                 if (b.ground && h > b.p.y) b.p.y = h
                 if (b.ground && h < b.p.y && h > b.p.y - CLIMB * b.size) b.p.y = h // walk down slopes without hopping
                 b.p.x = px; b.p.z = pz; b.step += dt * 14; break
@@ -151,9 +163,10 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
     }
     private fun kill(b: Bot) { b.dead = true; b.hp = 0; b.hurt = 0 }
 
-    private fun launch(b: Bot, g: Gun, dx: Float, dz: Float, power: Float): Shot {
-        val sp = if (g == Gun.SHEEP) 3.6f else 4 + power * 11; val c = cos(g.lift) * sp
-        return Shot(g, b, Vec(b.p.x + dx * .5f * b.size, b.p.y + if (g == Gun.SHEEP) .05f else .9f * b.size, b.p.z + dz * .5f * b.size), Vec(dx * c, sin(g.lift) * sp, dz * c))
+    private fun launch(b: Bot, g: Gun, dx: Float, dz: Float, power: Float, lift: Float? = null): Shot {
+        val up = if (g == Gun.SHEEP) 0f else lift ?: g.lift
+        val sp = if (g == Gun.SHEEP) 3.6f else 4 + power * 11; val c = cos(up) * sp
+        return Shot(g, b, Vec(b.p.x + dx * .5f * b.size, b.p.y + if (g == Gun.SHEEP) .05f else .9f * b.size, b.p.z + dz * .5f * b.size), Vec(dx * c, sin(up) * sp, dz * c))
     }
 
     /** One step of a shot: 0 still going, 1 boom, 2 gone. Used for real shots, the dots and the computer's aim. */
@@ -161,7 +174,7 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
         s.t += dt; val p = s.p; val v = s.v; v.y -= GRAVITY * dt
         if (s.gun != Gun.BOMB) for (b in bots) if (!b.dead && (b !== s.by || s.t > .6f) && (s.gun != Gun.SHEEP || b.team != s.by.team) &&
             hypot(p.x - b.p.x, p.z - b.p.z) < .6f * b.size && p.y > b.p.y - .2f && p.y < b.p.y + 1.3f * b.size) return 1
-        if (s.gun == Gun.ROCKET || s.gun == Gun.METEOR) { p.x += v.x * dt; p.y += v.y * dt; p.z += v.z * dt; if (p.y <= terrain.h(p.x, p.z)) return 1 }
+        if (s.gun == Gun.ROCKET || s.gun == Gun.METEOR || s.gun == Gun.PARTY) { p.x += v.x * dt; p.y += v.y * dt; p.z += v.z * dt; if (p.y <= terrain.h(p.x, p.z)) return 1 }
         else {
             val up = if (s.gun == Gun.SHEEP) CLIMB else .05f; val back = if (s.gun == Gun.SHEEP) -1f else -.6f
             var o = p.x; p.x += v.x * dt; if (terrain.h(p.x, p.z) > p.y + up) { p.x = o; v.x *= back }
@@ -181,13 +194,43 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
             rain += Drop(Vec(x - sx, max(0f, p.y) + 14f, z - sz), Vec(sx, -14f, sz), .3f + i * .28f)
         }
     }
+    private fun burst(p: Vec) {
+        sound(Snd.BOOM); blasts += Blast(p.copy(), .8f); val a0 = rnd(0f, 6.28f)
+        repeat(LITTLE) { i -> val a = a0 + i * 2 * PI.toFloat() / LITTLE; val s = rnd(1.8f, 2.8f)
+            rain += Drop(Vec(p.x, max(0f, p.y) + .6f, p.z), Vec(cos(a) * s, rnd(5f, 7f), sin(a) * s), 0f, Gun.PARTY) }
+    }
+    private fun muzzle(b: Bot, dx: Float, dz: Float) = Vec(b.p.x + dx * .5f * b.size, b.p.y + .9f * b.size, b.p.z + dz * .5f * b.size)
+    /** Where a straight beam ends, and the robot it met. */
+    private fun trace(b: Bot, dx: Float, dz: Float, lift: Float): Pair<Vec, Bot?> {
+        val p = muzzle(b, dx, dz); val c = cos(lift); val s = sin(lift)
+        repeat(140) {
+            p.x += dx * c * .1f; p.y += s * .1f; p.z += dz * c * .1f
+            bots.firstOrNull { it !== b && !it.dead && hypot(it.p.x - p.x, it.p.z - p.z) < .45f * it.size && p.y > it.p.y && p.y < it.p.y + 1.3f * it.size }?.let { return p to it }
+            if (p.y <= terrain.h(p.x, p.z)) return p to null
+        }
+        return p to null
+    }
+    private fun laser(dx: Float, dz: Float, lift: Float) {
+        sound(Snd.ZAP); val o = muzzle(bot, dx, dz); val (p, _) = trace(bot, dx, dz, lift)
+        ray = Ray(o, p, Gun.LASER); if (dist(o, p) < 13.9f) boom(p, Gun.LASER)
+    }
+    private fun reach(b: Bot, dx: Float, dz: Float) = bots.filter { o -> val x = o.p.x - b.p.x; val z = o.p.z - b.p.z; val d = hypot(x, z)
+        o !== b && !o.dead && d > .01f && d < Gun.PUNCH.blast * max(b.size, o.size) && (x * dx + z * dz) / d > .6f && abs(o.p.y - b.p.y) < 1.2f * b.size }.minByOrNull { dist(it.p, b.p) }
+    private fun punch(dx: Float, dz: Float) {
+        val o = reach(bot, dx, dz); val y = bot.p.y + .6f * bot.size; val far = 1.6f * bot.size
+        ray = Ray(Vec(bot.p.x, y, bot.p.z), Vec(bot.p.x + dx * far, y, bot.p.z + dz * far), Gun.PUNCH)
+        if (o == null) { sound(Snd.JUMP); return }
+        sound(Snd.BOOM); o.hurt += Gun.PUNCH.damage; o.v.set(dx * 4 / o.weight, 5f / o.weight, dz * 4 / o.weight); o.p.y += .05f; o.ground = false
+        pops += Pop(Vec(o.p.x, o.p.y + 1.8f * o.size, o.p.z), "POW!")
+    }
     private fun stepRain(dt: Float) {
         rain.removeAll { d ->
             d.wait -= dt
             if (d.wait > 0) return@removeAll false
+            if (d.gun == Gun.PARTY) d.v.y -= GRAVITY * dt
             d.p.x += d.v.x * dt; d.p.y += d.v.y * dt; d.p.z += d.v.z * dt
             val hit = d.p.y <= terrain.h(d.p.x, d.p.z)
-            if (hit) boom(d.p, Gun.METEOR)
+            if (hit) boom(d.p, d.gun)
             hit || d.p.y < -4
         }
     }
@@ -203,7 +246,8 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
             val f = (1.15f - d / (g.blast + .4f)).coerceIn(.12f, 1f); b.hurt += (g.damage * f).roundToInt()
             val l = hypot(dx, dz); val a = rnd(0f, 6.28f)
             val ux = if (l < .1f) cos(a) else dx / l; val uz = if (l < .1f) sin(a) else dz / l
-            b.v.set(ux * 9 * f / b.weight, (3 + 5 * f) / b.weight, uz * 9 * f / b.weight); b.ground = false; b.p.y += .05f
+            val k = f * (if (g == Gun.LASER) .35f else if (g == Gun.PARTY) .6f else 1f) / b.weight
+            b.v.set(ux * 6.5f * k, 2 / b.weight + 4 * k, uz * 6.5f * k); b.ground = false; b.p.y += .05f
         }
     }
     private fun bit(p: Vec, from: Vec, c: Int) {
@@ -217,8 +261,9 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
     }
     private fun magnet(dx: Float, dz: Float) {
         sound(Snd.ZAP); beam = Beam(bot, dx, dz, pull)
-        for (o in bots) { val f = pullOn(bot, dx, dz, o) ?: continue; val s = if (pull) -min(8f, f.y * 1.6f) else 9f
-            o.hurt += Gun.MAGNET.damage; o.v.set(f.x * s / o.weight, 5.5f / o.weight, f.z * s / o.weight); o.p.y += .05f; o.ground = false }
+        for (o in bots) { val f = pullOn(bot, dx, dz, o) ?: continue; // a shove of about 25 cm, softer when you are right next to them
+            val s = MAGNET_PUSH * (f.y / 2.5f).coerceIn(.5f, 1f) * if (pull) -1 else 1
+            o.hurt += Gun.MAGNET.damage; o.v.set(f.x * s / o.weight, 3.5f / o.weight, f.z * s / o.weight); o.p.y += .05f; o.ground = false }
     }
 
     /* ---- the computer player ---- */
@@ -229,7 +274,7 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
             val a0 = atan2(f.p.z - b.p.z, f.p.x - b.p.x)
             for (k in -2..2) {
                 val dx = cos(a0 + k * .1f); val dz = sin(a0 + k * .1f)
-                for (g in arrayOf(Gun.ROCKET, Gun.BOMB, Gun.SHEEP, Gun.METEOR)) {
+                for (g in arrayOf(Gun.ROCKET, Gun.BOMB, Gun.SHEEP, Gun.METEOR, Gun.PARTY)) {
                     if (ammo[b.team][g.ordinal] == 0) continue
                     var pw = if (g == Gun.SHEEP) 1f else .05f
                     while (pw <= 1f) {
@@ -238,19 +283,21 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
                         if (r == 1) {
                             var q = 0f
                             for (o in bots) { if (o.dead) continue
-                                val d = sqrt((o.p.x - s.p.x).pow(2) + (o.p.y + .5f * o.size - s.p.y).pow(2) + (o.p.z - s.p.z).pow(2)) - (o.size - 1) * .7f; val rr = g.blast + if (g == Gun.METEOR) 1.2f else .4f
+                                val d = sqrt((o.p.x - s.p.x).pow(2) + (o.p.y + .5f * o.size - s.p.y).pow(2) + (o.p.z - s.p.z).pow(2)) - (o.size - 1) * .7f; val rr = g.blast + if (g == Gun.METEOR || g == Gun.PARTY) 1.2f else .4f
                                 if (d > rr) continue
-                                var w = g.damage * (if (g == Gun.METEOR) 2.4f else 1f) * (1.15f - d / rr).coerceIn(.12f, 1f); if (o.team != b.team && !o.boss && hypot(o.p.x, o.p.z) > terrain.radius - 2.2f) w += 20
+                                var w = g.damage * (if (g == Gun.METEOR) 2.4f else if (g == Gun.PARTY) 2f else 1f) * (1.15f - d / rr).coerceIn(.12f, 1f); if (o.team != b.team && !o.boss && hypot(o.p.x, o.p.z) > terrain.radius - 2.2f) w += 20
                                 q += if (o.team == b.team) -w * 1.4f else w }
                             offer(Plan(g, dx, dz, pw, q * if (g == Gun.SHEEP) .8f else 1f))
                         }
                         pw += .06f
                     }
                 }
+                if (ammo[b.team][Gun.LASER.ordinal] > 0) trace(b, dx, dz, 0f).second?.let { offer(Plan(Gun.LASER, dx, dz, 1f, if (it.team == b.team) 0f else 45f)) }
+                if (ammo[b.team][Gun.PUNCH.ordinal] > 0) reach(b, dx, dz)?.let { offer(Plan(Gun.PUNCH, dx, dz, 1f, if (it.team == b.team) 0f else 48f)) }
                 if (ammo[b.team][Gun.MAGNET.ordinal] > 0) {
                     var q = 0f
                     for (o in bots) { val m = pullOn(b, dx, dz, o) ?: continue
-                        val e = if (hypot(o.p.x + m.x * 7 / o.weight, o.p.z + m.z * 7 / o.weight) > terrain.radius) 45f else 8f; q += if (o.team == b.team) -e * 1.4f else e }
+                        val e = if (hypot(o.p.x + m.x * 2.2f / o.weight, o.p.z + m.z * 2.2f / o.weight) > terrain.radius) 45f else 8f; q += if (o.team == b.team) -e * 1.4f else e }
                     offer(Plan(Gun.MAGNET, dx, dz, 1f, q))
                 }
             }
@@ -280,7 +327,7 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
             Phase.PLAY -> if (bot.dead || bot.fall > 0 || bot.hurt > 0) go(Phase.SETTLE)
                 else if (computer[team]) aiPlay(dt) else { clock -= dt; if (clock <= 0) { say = "Time's up!"; go(Phase.SETTLE) } }
             Phase.SHOT -> { val s = shot
-                if (s != null) { val r = step(s, dt); if (r != 0) { shot = null; if (r == 1 && s.gun == Gun.METEOR) callMeteors(s.p) else { if (r == 1) boom(s.p, s.gun); go(Phase.SETTLE) } } }
+                if (s != null) { val r = step(s, dt); if (r != 0) { shot = null; if (r == 1 && s.gun == Gun.METEOR) callMeteors(s.p) else if (r == 1 && s.gun == Gun.PARTY) burst(s.p) else { if (r == 1) boom(s.p, s.gun); go(Phase.SETTLE) } } }
                 else if (rain.isNotEmpty()) stepRain(dt) else if (t > 1) go(Phase.SETTLE) }
             Phase.SETTLE -> if (t > 1 && (t > 8 || bots.all { it.dead || it.ground })) {
                 for (b in bots) if (b.hurt > 0 && !b.dead) { b.hp = max(0, b.hp - b.hurt); pops += Pop(Vec(b.p.x, b.p.y + 1.6f * b.size, b.p.z), "-${b.hurt}"); b.hurt = 0
@@ -294,15 +341,19 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
             val h = terrain.h(b.p.x, b.p.z); if (h != VOID && b.p.y < h + .1f) { b.p.y = h + .1f; b.v.set(b.v.x * .7f, b.v.y * -.4f, b.v.z * .7f) }; b.t > 2 }
         blasts.removeAll { it.t += dt * 2.6f; it.t > 1 }
         pops.removeAll { it.t += dt; it.t > 1.5f }
+        ray?.let { it.t += dt; if (it.t > .6f) ray = null }
         beam?.let { it.t += dt; if (it.t > 1) beam = null }
     }
 
     companion object {
         const val TURN = 45f
         const val CLIMB = .56f
+        const val NOSE = .25f
         val TEAMS = arrayOf("Red", "Blue")
         const val BOSS_HP = 250
         const val METEORS = 6
+        const val LITTLE = 5
+        const val MAGNET_PUSH = 4.2f
         const val BOSS_COLOR = 0x7a35c9
         /** Three red robots, three blue robots, then the boss. */
         val NAMES = listOf("Bolt", "Rusty", "Clank", "Sprocket", "Zappy", "Gizmo", "Megatank")
