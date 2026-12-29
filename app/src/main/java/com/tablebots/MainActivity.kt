@@ -1,6 +1,7 @@
 package com.tablebots
 
 import android.Manifest
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.SoundPool
@@ -54,6 +55,8 @@ class MainActivity : ComponentActivity() {
             setRenderer(renderer)
         }
         hud = Hud(this, renderer) { job -> surface.queueEvent(job) }
+        // Turns freely in the menu, then holds still, so leaning over a table does not flip the game.
+        hud.onTurn = { t -> requestedOrientation = when (t) { Turn.FREE -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR; Turn.WIDE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE; Turn.TALL -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT } }
         renderer.onFrame = { hud.postInvalidateOnAnimation() }
         setContentView(FrameLayout(this).apply { addView(surface); addView(hud) })
         WindowInsetsControllerCompat(window, hud).apply {

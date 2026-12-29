@@ -137,7 +137,7 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
         glGenBuffers(4, ids, 0); sky.id = ids[3]; sky.key = null; fixed.id = ids[0]; moving.id = ids[1]; land.id = ids[2]; fixed.key = null; land.key = null
         bgProg = program(BG_VS, BG_FS); prog = program(VS, FS)
     }
-    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) { w = width; h = height; glViewport(0, 0, w, h) }
+    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) { w = width; h = height; phone = null; glViewport(0, 0, w, h) }
 
     override fun onDrawFrame(gl: GL10?) {
         glClearColor(.17f, .56f, .61f, 1f); glDepthMask(true); glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
@@ -158,7 +158,7 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
                 Stage.SCAN -> { val a = anchor
                     if (ok && a != null) { fieldMatrix(a.pose); scan(f, s, a); drawWorld(emptyList(), null) }
                     ui = Ui(stage, ok, coverage = coverage) }
-                Stage.PLAY -> { val g = game; val a = anchor; if (g != null && a != null) { if (inside) firstPerson(g, if (ok) cam.pose else null, dt) else battle(g, a, ok, dt) } }
+                Stage.PLAY -> { val g = game; val a = anchor; if (g != null && a != null) { if (inside) firstPerson(g, if (ok) cam.displayOrientedPose else null, dt) else battle(g, a, ok, dt) } }
             }
         } catch (e: CameraNotAvailableException) { Log.w("TableBots", "camera", e) }
         onFrame()
@@ -227,7 +227,7 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
         if (mine && g.phase == Phase.PLAY) g.bot.yaw = eye.yaw
         val dots = if (held > 0f && mine) g.aimLine(sin(eye.yaw), cos(eye.yaw), power(), eye.pitch).drop(1) else emptyList()
         Matrix.setLookAtM(view, 0, eye.p.x, eye.p.y, eye.p.z, eye.look.x, eye.look.y, eye.look.z, 0f, 1f, 0f); Matrix.setIdentityM(model, 0)
-        Matrix.perspectiveM(proj, 0, 72f, w / h.toFloat(), .06f, 260f)
+        Matrix.perspectiveM(proj, 0, if (w > h) 50f else 72f, w / h.toFloat(), .06f, 260f)
         glClearColor(.55f, .82f, .96f, 1f); glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
         drawFixed(sky, terrain) { Scene.outside(terrain, it) }
         drawFixed(fixed, terrain) { Scene.land(terrain, it); Scene.bricks(terrain, it); Scene.ring(terrain, it) }
