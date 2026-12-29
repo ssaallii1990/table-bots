@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.TableBots" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">#2B8F9C</item>
+    </style>
+</resources>

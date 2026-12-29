@@ -1,0 +1,152 @@
+package com.tablebots
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.view.MotionEvent
+import android.view.View
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.tablebots.core.Gun
+import kotlin.math.hypot
+
+/** Menu, buttons, sticks and name tags, drawn over the camera. */
+@SuppressLint("ViewConstructor")
+class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Unit) -> Unit) : View(context) {
+    var problem: String? = null
+        set(v) { field = v; postInvalidate() }
+    private val dp = resources.displayMetrics.density
+    private val prefs = context.getSharedPreferences("tablebots", Context.MODE_PRIVATE)
+    private var two = prefs.getBoolean("two", false); private var skill = prefs.getInt("skill", 0); private var metres = prefs.getInt("metres", 2)
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG); private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3 * dp; color = INK }
+    private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-black", Typeface.NORMAL); textAlign = Paint.Align.CENTER }
+    private class Btn(val box: RectF, val tap: () -> Unit)
+    private var buttons = ArrayList<Btn>()
+    private var topPad = 0f; private var botPad = 0f
+    private class Stick { var id = -1; var x = 0f; var y = 0f; val c = floatArrayOf(0f, 0f) }
+    private val walk = Stick(); private val aim = Stick()
+
+    init {
+        contentDescription = context.getString(R.string.hud)
+        ViewCompat.setOnApplyWindowInsetsListener(this) { _, i -> val b = i.getInsets(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars()); topPad = b.top.toFloat(); botPad = b.bottom.toFloat(); i }
+    }
+
+    private fun button(c: Canvas, x: Float, y: Float, w: Float, h: Float, s: String, color: Int = PAPER, ink: Int = INK, size: Float = 16f, live: Boolean = true, tap: () -> Unit) {
+        val b = RectF(x, y, x + w, y + h); fill.color = color; fill.alpha = if (live) 255 else 110
+        c.drawRoundRect(b, 14 * dp, 14 * dp, fill); c.drawRoundRect(b, 14 * dp, 14 * dp, line)
+        text.color = ink; text.textSize = size * dp; while (text.measureText(s) > w - 8 * dp) text.textSize *= .94f
+        c.drawText(s, b.centerX(), b.centerY() - (text.ascent() + text.descent()) / 2, text)
+        if (live) buttons += Btn(b, tap)
+    }
+    private fun big(c: Canvas, s: String, x: Float, y: Float, size: Float, color: Int = WHITE) {
+        text.textSize = size * dp; while (text.measureText(s) > width - 24 * dp) text.textSize *= .94f
+        text.style = Paint.Style.STROKE; text.strokeWidth = size * dp * .2f; text.strokeJoin = Paint.Join.ROUND; text.color = INK; c.drawText(s, x, y, text)
+        text.style = Paint.Style.FILL; text.color = color; c.drawText(s, x, y, text)
+    }
+    /** Card with wrapped text; returns its bottom. */
+    private fun note(c: Canvas, s: String, y: Float): Float {
+        text.textSize = 16 * dp; text.color = INK; text.textAlign = Paint.Align.LEFT
+        val w = width - 64 * dp; val l = StaticLayout.Builder.obtain(s, 0, s.length, text, w.toInt()).setAlignment(Layout.Alignment.ALIGN_CENTER).build()
+        val b = RectF(16 * dp, y, width - 16 * dp, y + l.height + 28 * dp); fill.color = PAPER; c.drawRoundRect(b, 18 * dp, 18 * dp, fill); c.drawRoundRect(b, 18 * dp, 18 * dp, line)
+        c.save(); c.translate(32 * dp, y + 14 * dp); l.draw(c); c.restore(); text.textAlign = Paint.Align.CENTER; return b.bottom
+    }
+
+    override fun onDraw(c: Canvas) {
+        buttons = ArrayList(); val u = r.ui; val w = width.toFloat(); val h = height - botPad
+        problem?.let { note(c, it, height * .4f); return }
+        when (u.stage) {
+            Stage.MENU -> menu(c, w, h)
+            Stage.PLACE -> {
+                note(c, if (!u.tracking) "Move the phone slowly so it can see the room" else if (u.canPlace) "The yellow ring is your battlefield. Aim it, then tap the button." else "Point at the floor or a table top", topPad + 16 * dp)
+                button(c, 16 * dp, h - 84 * dp, w - 32 * dp, 60 * dp, "Put the battle here", SUN, size = 22f, live = u.canPlace) { gl { r.placeHere() } }
+                button(c, 16 * dp, h - 144 * dp, 90 * dp, 48 * dp, "Menu") { gl { r.menu() } }
+            }
+            Stage.SCAN -> {
+                note(c, if (!u.tracking) "Move the phone slowly so it can see the room" else "Walk all the way around so the scanner sees every side of tables, bottles and toys. Tap clear glass to turn it into a hill.", topPad + 16 * dp)
+                val y = h - 116 * dp; fill.color = INK; c.drawRoundRect(RectF(16 * dp, y, w - 16 * dp, y + 26 * dp), 13 * dp, 13 * dp, fill)
+                fill.color = GREEN; c.drawRoundRect(RectF(20 * dp, y + 4 * dp, 20 * dp + (w - 40 * dp) * u.coverage.coerceIn(.03f, 1f), y + 22 * dp), 9 * dp, 9 * dp, fill)
+                text.color = WHITE; text.textSize = 14 * dp; c.drawText("Scanned ${(u.coverage * 100).toInt()}%", w / 2, y + 18 * dp, text)
+                button(c, 16 * dp, h - 80 * dp, 90 * dp, 60 * dp, "Menu") { gl { r.menu() } }
+                button(c, 116 * dp, h - 80 * dp, w - 132 * dp, 60 * dp, "Send in the robots!", SUN, size = 21f) { gl { r.startBattle() } }
+            }
+            Stage.PLAY -> battle(c, u, w, h)
+        }
+    }
+
+    private fun menu(c: Canvas, w: Float, h: Float) {
+        big(c, "Table Bots", w / 2, topPad + 96 * dp, 58f)
+        val x = 28 * dp; val iw = w - 56 * dp; var y = h - (if (two) 304 else 360) * dp
+        val b = RectF(12 * dp, y - 14 * dp, w - 12 * dp, h - 12 * dp); fill.color = PAPER; c.drawRoundRect(b, 22 * dp, 22 * dp, fill); c.drawRoundRect(b, 22 * dp, 22 * dp, line)
+        fun row(names: List<String>, on: Int, pick: (Int) -> Unit) { val g = 6 * dp; val bw = (iw - g * (names.size - 1)) / names.size
+            names.forEachIndexed { i, s -> button(c, x + i * (bw + g), y, bw, 48 * dp, s, if (i == on) INK else SAND, if (i == on) WHITE else INK) { pick(i); save() } }; y += 58 * dp }
+        row(listOf("1 player", "2 players"), if (two) 1 else 0) { two = it == 1 }
+        if (!two) row(listOf("Easy", "Medium", "Hard"), skill) { skill = it }
+        text.color = INK; text.textSize = 15 * dp; c.drawText("Size of the battlefield", w / 2, y + 14 * dp, text); y += 24 * dp
+        row(listOf("1 metre", "2 metres", "3 metres"), metres - 1) { metres = it + 1 }
+        button(c, x, y, iw, 62 * dp, "Find a battlefield", SUN, size = 23f) { gl { r.choosePlace(metres, two, skill) } }
+        text.textSize = 13 * dp; text.color = INK; c.drawText("Look around you while you play. Build ${BuildConfig.VERSION_CODE}", w / 2, y + 88 * dp, text)
+    }
+    private fun save() { prefs.edit().putBoolean("two", two).putInt("skill", skill).putInt("metres", metres).apply(); invalidate() }
+
+    private fun battle(c: Canvas, u: Ui, w: Float, h: Float) {
+        for (t in u.tags) { text.textSize = 13 * dp; val tw = text.measureText(t.text) / 2 + 7 * dp; val b = RectF(t.x - tw, t.y - 11 * dp, t.x + tw, t.y + 11 * dp)
+            if (t.on) { fill.color = SUN; c.drawRoundRect(RectF(b.left - 3 * dp, b.top - 3 * dp, b.right + 3 * dp, b.bottom + 3 * dp), 11 * dp, 11 * dp, fill) }
+            fill.color = t.color or OPAQUE; c.drawRoundRect(b, 9 * dp, 9 * dp, fill); text.color = WHITE; c.drawText(t.text, t.x, t.y + 5 * dp, text) }
+        for (p in u.pops) big(c, p.text, p.x, p.y, 26f)
+        val y = topPad + 12 * dp; val bw = (w - 96 * dp) / 2
+        for (t in 0..1) { val x = if (t == 0) 12 * dp else w - 12 * dp - bw; fill.color = INK; c.drawRoundRect(RectF(x, y + 8 * dp, x + bw, y + 34 * dp), 13 * dp, 13 * dp, fill)
+            val l = (bw - 8 * dp) * u.health[t]; val a = if (t == 0) x + 4 * dp else x + bw - 4 * dp - l; fill.color = if (t == 0) RED else BLUE; if (l > 1) c.drawRoundRect(RectF(a, y + 12 * dp, a + l, y + 30 * dp), 9 * dp, 9 * dp, fill) }
+        fill.color = INK; c.drawRoundRect(RectF(w / 2 - 30 * dp, y, w / 2 + 30 * dp, y + 44 * dp), 14 * dp, 14 * dp, fill); text.color = WHITE; text.textSize = 24 * dp; c.drawText("${u.clock}", w / 2, y + 31 * dp, text)
+        button(c, w - 84 * dp, y + 54 * dp, 72 * dp, 44 * dp, "Menu", size = 14f) { gl { r.menu() } }
+        button(c, 12 * dp, y + 54 * dp, 104 * dp, 44 * dp, if (r.grass) "Hide grass" else "Show grass", size = 14f) { r.grass = !r.grass }
+        big(c, if (u.tracking) u.say else "Move the phone slowly", w / 2, height * .3f, 40f)
+        if (u.over) {
+            button(c, 28 * dp, h - 150 * dp, w - 56 * dp, 60 * dp, "Play again here", SUN, size = 22f) { gl { r.startBattle() } }
+            button(c, 28 * dp, h - 82 * dp, w - 56 * dp, 52 * dp, "Find a new battlefield") { gl { r.choosePlace(metres, two, skill) } }
+        } else if (u.sheep) button(c, w / 2 - 90 * dp, h - 110 * dp, 180 * dp, 68 * dp, "Boom now!", SUN, size = 24f) { gl { r.withGame { boomNow() } } }
+        if (!u.mine) { release(); return }
+        val gw = (w - 24 * dp - 18 * dp) / 4
+        for (g in Gun.entries) { val i = g.ordinal; val gx = 12 * dp + i * (gw + 6 * dp); val gy = h - 236 * dp; val left = u.ammo[i]
+            button(c, gx, gy, gw, 52 * dp, if (g == Gun.MAGNET) (if (u.pull) "Magnet pull" else "Magnet push") else g.label, if (g == u.gun) SUN else PAPER, size = 14f, live = left > 0) { gl { r.withGame { pick(g) } } }
+            if (left in 1..9) { fill.color = INK; c.drawCircle(gx + gw - 6 * dp, gy, 11 * dp, fill); text.color = WHITE; text.textSize = 13 * dp; c.drawText("$left", gx + gw - 6 * dp, gy + 5 * dp, text) } }
+        text.textSize = 14 * dp; val tw = text.measureText(u.gun.tip) / 2 + 12 * dp; fill.color = INK; c.drawRoundRect(RectF(w / 2 - tw, h - 280 * dp, w / 2 + tw, h - 252 * dp), 12 * dp, 12 * dp, fill); text.color = WHITE; c.drawText(u.gun.tip, w / 2, h - 261 * dp, text)
+        stick(c, walk, 86 * dp, h - 90 * dp, 0x991d1a2b.toInt(), "Walk"); stick(c, aim, w - 86 * dp, h - 90 * dp, 0x99e8372c.toInt(), "Fire")
+        button(c, w / 2 - 34 * dp, h - 100 * dp, 68 * dp, 64 * dp, "Jump", SUN) { gl { r.withGame { jump(hypot(walk.x, walk.y) > .2f) } } }
+    }
+    private fun stick(c: Canvas, s: Stick, x: Float, y: Float, color: Int, label: String) {
+        s.c[0] = x; s.c[1] = y; fill.color = color; c.drawCircle(x, y, STICK * dp, fill); line.color = WHITE; c.drawCircle(x, y, STICK * dp, line); line.color = INK
+        fill.color = WHITE; val kx = x + s.x * 44 * dp; val ky = y + s.y * 44 * dp; c.drawCircle(kx, ky, 31 * dp, fill); text.color = INK; text.textSize = 16 * dp; c.drawText(label, kx, ky + 6 * dp, text)
+    }
+
+    private fun release() { for (s in arrayOf(walk, aim)) { s.id = -1; s.x = 0f; s.y = 0f }; push() }
+    private fun push() { r.walkX = walk.x; r.walkY = walk.y; r.aimX = aim.x; r.aimY = aim.y; r.aiming = aim.id >= 0 }
+    private fun drag(s: Stick, x: Float, y: Float) { val m = if (s === aim) 95 * dp else 55 * dp; var a = (x - s.c[0]) / m; var b = (y - s.c[1]) / m; val l = hypot(a, b); if (l > 1) { a /= l; b /= l }; s.x = a; s.y = b }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val i = e.actionIndex; val id = e.getPointerId(i); val x = e.getX(i); val y = e.getY(i); val u = r.ui
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val b = buttons.lastOrNull { it.box.contains(x, y) }
+                val s = if (u.stage == Stage.PLAY && u.mine) arrayOf(walk, aim).firstOrNull { it.id < 0 && hypot(x - it.c[0], y - it.c[1]) < STICK * dp } else null
+                if (b != null) b.tap() else if (s != null) { s.id = id; drag(s, x, y) } else if (u.stage == Stage.SCAN) gl { r.tapHill(x, y) }
+            }
+            MotionEvent.ACTION_MOVE -> for (k in 0 until e.pointerCount) for (s in arrayOf(walk, aim)) if (s.id == e.getPointerId(k)) drag(s, e.getX(k), e.getY(k))
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> for (s in arrayOf(walk, aim)) if (s.id == id) { val ax = s.x; val ay = s.y; s.id = -1; s.x = 0f; s.y = 0f; if (s === aim) gl { r.aim(ax, ay) } }
+            MotionEvent.ACTION_CANCEL -> release()
+        }
+        push(); invalidate(); return true
+    }
+
+    private companion object {
+        const val STICK = 68f
+        const val OPAQUE = 0xff000000.toInt(); const val INK = 0xff1d1a2b.toInt(); const val PAPER = 0xfffff8e6.toInt(); const val SAND = 0xffefe3c2.toInt()
+        const val SUN = 0xffffc92b.toInt(); const val WHITE = 0xffffffff.toInt(); const val RED = 0xffe8372c.toInt(); const val BLUE = 0xff1976e8.toInt(); const val GREEN = 0xff5dbb46.toInt()
+    }
+}

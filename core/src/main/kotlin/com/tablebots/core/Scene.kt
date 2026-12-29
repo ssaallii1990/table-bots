@@ -1,0 +1,157 @@
+package com.tablebots.core
+
+import kotlin.math.*
+
+/** Triangles as position(3) normal(3) colour(4), ready for the graphics card. */
+class Mesh(cap: Int = 4096) {
+    var data = FloatArray(cap * 10); var size = 0
+    val vertices get() = size / 10
+    // current part transform: turn about y, tilt about x, scale, move
+    private var tx = 0f; private var ty = 0f; private var tz = 0f; private var s = 1f; private var cy = 1f; private var sy = 0f; private var cx = 1f; private var sx = 0f
+    fun clear() { size = 0 }
+    fun at(x: Float = 0f, y: Float = 0f, z: Float = 0f, yaw: Float = 0f, tilt: Float = 0f, scale: Float = 1f) { tx = x; ty = y; tz = z; s = scale; cy = cos(yaw); sy = sin(yaw); cx = cos(tilt); sx = sin(tilt) }
+    private fun v(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, c: Int, a: Float) {
+        if (size + 10 > data.size) data = data.copyOf(data.size * 2)
+        val y1 = y * cx - z * sx; val z1 = y * sx + z * cx; val m1 = ny * cx - nz * sx; val o1 = ny * sx + nz * cx
+        val d = data; var i = size
+        d[i++] = tx + s * (x * cy + z1 * sy); d[i++] = ty + s * y1; d[i++] = tz + s * (z1 * cy - x * sy)
+        d[i++] = nx * cy + o1 * sy; d[i++] = m1; d[i++] = o1 * cy - nx * sy
+        d[i++] = (c shr 16 and 255) / 255f; d[i++] = (c shr 8 and 255) / 255f; d[i++] = (c and 255) / 255f; d[i++] = a
+        size = i
+    }
+    fun quad(p: FloatArray, nx: Float, ny: Float, nz: Float, c: Int, a: Float = 1f) { for (k in ORDER) v(p[k * 3], p[k * 3 + 1], p[k * 3 + 2], nx, ny, nz, c, a) }
+    /** Box by centre and size; [faces] bits: +x -x +y -y +z -z. */
+    fun box(x: Float, y: Float, z: Float, w: Float, h: Float, d: Float, c: Int, faces: Int = 63) {
+        val a = w / 2; val b = h / 2; val e = d / 2
+        for (f in 0..5) if (faces shr f and 1 == 1) {
+            val g = if (f % 2 == 0) 1f else -1f
+            val q = when (f / 2) {
+                0 -> floatArrayOf(x + g * a, y - b, z + g * e, x + g * a, y - b, z - g * e, x + g * a, y + b, z - g * e, x + g * a, y + b, z + g * e)
+                1 -> floatArrayOf(x - a, y + g * b, z + g * e, x + a, y + g * b, z + g * e, x + a, y + g * b, z - g * e, x - a, y + g * b, z - g * e)
+                else -> floatArrayOf(x - g * a, y - b, z + g * e, x + g * a, y - b, z + g * e, x + g * a, y + b, z + g * e, x - g * a, y + b, z + g * e)
+            }
+            quad(q, if (f / 2 == 0) g else 0f, if (f / 2 == 1) g else 0f, if (f / 2 == 2) g else 0f, c)
+        }
+    }
+    fun ball(x: Float, y: Float, z: Float, r: Float, c: Int, a: Float = 1f, seg: Int = 10) {
+        val rows = seg / 2
+        for (i in 0 until rows) for (j in 0 until seg) {
+            fun p(u: Int, w: Int): FloatArray { val t = PI.toFloat() * u / rows; val f = 2 * PI.toFloat() * w / seg; return floatArrayOf(sin(t) * cos(f), cos(t), sin(t) * sin(f)) }
+            for (k in arrayOf(p(i, j), p(i + 1, j + 1), p(i + 1, j), p(i, j), p(i, j + 1), p(i + 1, j + 1))) v(x + k[0] * r, y + k[1] * r, z + k[2] * r, k[0], k[1], k[2], c, a)
+        }
+    }
+    /** Cylinder or cone along z. */
+    fun tube(x: Float, y: Float, z: Float, r0: Float, r1: Float, len: Float, c: Int, seg: Int = 10) {
+        for (j in 0 until seg) {
+            val a = 2 * PI.toFloat() * j / seg; val b = 2 * PI.toFloat() * (j + 1) / seg
+            val q = floatArrayOf(x + cos(a) * r0, y + sin(a) * r0, z - len / 2, x + cos(b) * r0, y + sin(b) * r0, z - len / 2, x + cos(b) * r1, y + sin(b) * r1, z + len / 2, x + cos(a) * r1, y + sin(a) * r1, z + len / 2)
+            quad(q, cos((a + b) / 2), sin((a + b) / 2), 0f, c)
+            v(x, y, z + len / 2, 0f, 0f, 1f, c, 1f); v(q[9], q[10], q[11], 0f, 0f, 1f, c, 1f); v(q[6], q[7], q[8], 0f, 0f, 1f, c, 1f)
+        }
+    }
+    /** Flat disc facing up: shadows and brick studs. */
+    fun disc(x: Float, y: Float, z: Float, r: Float, c: Int, a: Float, seg: Int = 12) {
+        for (j in 0 until seg) { val p = 2 * PI.toFloat() * j / seg; val q = 2 * PI.toFloat() * (j + 1) / seg
+            v(x, y, z, 0f, 1f, 0f, c, a); v(x + cos(q) * r, y, z + sin(q) * r, 0f, 1f, 0f, c, a); v(x + cos(p) * r, y, z + sin(p) * r, 0f, 1f, 0f, c, a) }
+    }
+    companion object { private val ORDER = intArrayOf(0, 1, 2, 0, 2, 3) }
+}
+
+object Scene {
+    private fun shade(c: Int, f: Float): Int {
+        fun q(s: Int): Int = (((c shr s) and 255) * f).toInt().coerceIn(0, 255)
+        return (q(16) shl 16) or (q(8) shl 8) or q(0)
+    }
+
+    /** Bricks: only the faces that can be seen. */
+    fun bricks(t: Terrain, m: Mesh) {
+        m.at(); val n = t.n
+        fun top(i: Int, j: Int) = if (t.inside(i, j)) t.top(i, j) else VOID
+        for (i in 0 until n) for (j in 0 until n) {
+            val c = t.bricks[i * n + j]; val g = t.ground[i * n + j]
+            for (k in c.indices) {
+                val y = g + (k + 1) * BRICK; var f = 0
+                if (top(i + 1, j) < y - .05f) f = f or 1
+                if (top(i - 1, j) < y - .05f) f = f or 2
+                if (k == c.size - 1) f = f or 4
+                if (top(i, j + 1) < y - .05f) f = f or 16
+                if (top(i, j - 1) < y - .05f) f = f or 32
+                if (f != 0) m.box(t.mid(i), y - BRICK / 2, t.mid(j), CELL * .98f, BRICK * .97f, CELL * .98f, c[k], f)
+            }
+            if (c.isNotEmpty()) { val y = t.top(i, j); m.box(t.mid(i), y + .04f, t.mid(j), CELL * .46f, .09f, CELL * .46f, shade(c.last(), 1.08f), 55) }
+        }
+    }
+
+    /** Grass over everything the scan raised above the floor; the real floor stays visible. */
+    fun land(t: Terrain, m: Mesh, grow: Float = 1f) {
+        m.at(); val n = t.n
+        fun g(i: Int, j: Int) = if (t.inside(i, j)) t.ground[i * n + j] else 0f
+        for (i in 0 until n) for (j in 0 until n) {
+            val h = g(i, j); if (h < .12f || t.h(t.mid(i), t.mid(j)) == VOID) continue
+            // a corner blends with neighbours of similar height, and stays sharp at a cliff
+            fun corner(a: Int, b: Int): Float { var s = 0f; var k = 0
+                for (p in 0..1) for (q in 0..1) { val o = g(i + a * p, j + b * q); if (abs(o - h) < 1f) { s += o; k++ } }
+                return s / k * grow }
+            val y00 = corner(-1, -1); val y10 = corner(1, -1); val y11 = corner(1, 1); val y01 = corner(-1, 1)
+            val x = t.mid(i); val z = t.mid(j); val e = CELL / 2
+            val nx = (y00 + y01 - y10 - y11) / 2; val nz = (y00 + y10 - y01 - y11) / 2; val l = sqrt(nx * nx + nz * nz + CELL * CELL)
+            val patch = if ((i / 2 * 7 + j / 2 * 13) % 5 < 2) .92f else 1f
+            m.quad(floatArrayOf(x - e, y01, z + e, x + e, y11, z + e, x + e, y10, z - e, x - e, y00, z - e), nx / l, CELL / l, nz / l, shade(0x5dbb46, patch))
+            fun wall(di: Int, dj: Int, ax: Float, az: Float, ay: Float, bx: Float, bz: Float, by: Float) {
+                val o = g(i + di, j + dj); if (o > h - 1f) return
+                val lo = o * grow; val lip = .22f * grow; val fx = di.toFloat(); val fz = dj.toFloat()
+                m.quad(floatArrayOf(ax, ay - lip, az, bx, by - lip, bz, bx, by, bz, ax, ay, az), fx, 0f, fz, 0x469936)
+                m.quad(floatArrayOf(ax, lo, az, bx, lo, bz, bx, by - lip, bz, ax, ay - lip, az), fx, 0f, fz, shade(0x9b6a3f, patch))
+            }
+            wall(1, 0, x + e, z + e, y11, x + e, z - e, y10); wall(-1, 0, x - e, z - e, y00, x - e, z + e, y01)
+            wall(0, 1, x - e, z + e, y01, x + e, z + e, y11); wall(0, -1, x + e, z - e, y10, x - e, z - e, y00)
+        }
+    }
+
+    fun ring(t: Terrain, m: Mesh) {
+        m.at(); val k = 96
+        for (i in 0 until k) { val a = 2 * PI.toFloat() * i / k; val b = 2 * PI.toFloat() * (i + 1) / k; val r = t.radius; val q = r + .16f
+            m.quad(floatArrayOf(cos(a) * r, .03f, sin(a) * r, cos(b) * r, .03f, sin(b) * r, cos(b) * q, .03f, sin(b) * q, cos(a) * q, .03f, sin(a) * q), 0f, 1f, 0f, if (i / 4 % 2 == 0) 0xffc92b else 0x1d1a2b) }
+    }
+
+    /** Everything that moves. [time] drives the wobbles. */
+    fun actors(g: Game, m: Mesh, time: Float, aim: List<Vec>) {
+        val t = g.terrain
+        m.at()
+        fun shadow(p: Vec, r: Float) { val h = t.h(p.x, p.z); if (h != VOID) m.disc(p.x, h + .03f, p.z, r, 0, .32f) }
+        for (b in g.bots) if (!b.dead && b.fall == 0f) shadow(b.p, .55f)
+        g.shot?.let { shadow(it.p, .3f) }
+        for (b in g.bots) if (!b.dead) robot(m, b, time, b === g.bot)
+        val a = g.bot
+        if (!a.dead && (g.phase == Phase.READY || g.phase == Phase.PLAY)) { m.at(a.p.x, a.showY + 2.1f + sin(time * 5) * .12f, a.p.z, time * 2, PI.toFloat() / 2); m.tube(0f, 0f, 0f, .24f, 0f, .42f, 0xffc92b, 4) }
+        m.at(); for (d in aim) m.ball(d.x, d.y, d.z, .09f, 0xffffff, 1f, 6)
+        g.shot?.let { s ->
+            val yaw = atan2(s.v.x, s.v.z)
+            when (s.gun) {
+                Gun.ROCKET -> { m.at(s.p.x, s.p.y, s.p.z, yaw, -atan2(s.v.y, hypot(s.v.x, s.v.z))); m.tube(0f, 0f, 0f, .14f, .14f, .5f, 0xf4f1ea); m.tube(0f, 0f, .37f, .14f, 0f, .25f, 0xe8372c); m.ball(0f, 0f, -.32f, .1f + .05f * sin(time * 40), 0xffb52e, 1f, 6) }
+                Gun.BOMB -> { m.at(s.p.x, s.p.y, s.p.z, yaw, s.t * 8); m.ball(0f, 0f, 0f, .26f, 0x24222e); m.box(0f, .28f, 0f, .12f, .12f, .12f, 0xffc92b) }
+                else -> { m.at(s.p.x, s.p.y, s.p.z, yaw); m.ball(0f, .46f, 0f, .34f, 0xf4f1ea); m.ball(0f, .48f, -.25f, .29f, 0xf4f1ea); m.box(0f, .56f, .4f, .28f, .28f, .3f, 0x34323f)
+                    for (x in arrayOf(-1, 1)) { m.box(x * .08f, .6f, .56f, .07f, .07f, .03f, 0xff4030); for (z in arrayOf(-1, 1)) m.box(x * .17f, .13f, z * .2f, .09f, .26f, .09f, 0x34323f) } }
+            }
+        }
+        for (b in g.bits) { m.at(b.p.x, b.p.y, b.p.z, b.t * 6, b.t * 8, (3 - b.t * 1.5f).coerceIn(0f, 1f)); m.box(0f, 0f, 0f, .2f, .2f, .2f, b.color) }
+        m.at()
+        for (b in g.blasts) { val r = b.r * sqrt(b.t) * .9f; m.ball(b.p.x, b.p.y, b.p.z, r * .7f, 0xfff0a0, 1 - b.t, 14); m.ball(b.p.x, b.p.y, b.p.z, r, 0xff9d2a, (1 - b.t) * .7f, 14) }
+        g.beam?.let { b -> for (k in 0..2) { var q = (b.t * 1.6f + k / 3f) % 1f; if (b.pull) q = 1 - q; val r = .6f + q * 6.4f; val a0 = atan2(b.dz, b.dx)
+            for (i in -6..6) m.ball(b.by.p.x + cos(a0 + i * .11f) * r, b.by.p.y + .7f, b.by.p.z + sin(a0 + i * .11f) * r, .11f, 0x7de3ff, .9f, 6) } }
+    }
+
+    private fun robot(m: Mesh, b: Bot, time: Float, active: Boolean) {
+        val c = Game.TEAM_COLOR[b.team]; val d = 0x34323f; val w = 0xf4f1ea
+        val y = (if (b.fall > 0) b.p.y else b.showY) + if (active && b.ground) abs(sin(b.step)) * .07f else 0f
+        val sc = max(.05f, 1 - b.fall * .75f); val tilt = b.fall * 5 + if (b.ground) 0f else (b.v.y * .03f).coerceIn(-.3f, .3f)
+        m.at(b.p.x, y, b.p.z, b.yaw, tilt, sc)
+        for (s in arrayOf(-1f, 1f)) { m.box(s * .27f, .12f, 0f, .2f, .24f, .62f, d); m.box(s * .27f, .12f, 0f, .21f, .1f, .4f, 0x5b5870) }
+        m.box(0f, .5f, 0f, .66f, .5f, .46f, c); m.box(0f, .52f, .24f, .36f, .22f, .04f, w); m.box(-.09f, .52f, .27f, .08f, .08f, .02f, 0xffc92b); m.box(.09f, .52f, .27f, .08f, .08f, .02f, 0x35b566)
+        m.box(-.43f, .5f, 0f, .14f, .42f, .18f, d); m.box(.43f, .66f, .1f, .14f, .18f, .42f, d); m.tube(.43f, .66f, .42f, .1f, .13f, .34f, w)
+        m.at(b.p.x, y, b.p.z, b.yaw + if (b.ground) sin(time * 1.1f + b.p.x) * .2f else 0f, tilt, sc)
+        m.box(0f, .98f, 0f, .6f, .42f, .46f, c); m.box(0f, .99f, .235f, .48f, .24f, .04f, d)
+        for (s in arrayOf(-1f, 1f)) m.box(s * .12f, 1f, .262f, .13f, .13f, .02f, 0xfff27a)
+        m.box(0f, 1.28f, 0f, .04f, .2f, .04f, d); m.ball(0f, 1.42f, 0f, .07f, 0xfff27a, 1f, 6)
+    }
+}
