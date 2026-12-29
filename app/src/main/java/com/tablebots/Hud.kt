@@ -113,14 +113,14 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
             val can = s.canGrow(g); button(c, w - 14 * dp - tag, y + 2 * dp, tag, row - 6 * dp, if (can) "+1: ${s.growPrice(g)} coins" else "Max!", if (can) SUN else GREEN, size = 14f, live = can && s.coins >= s.growPrice(g)) { gl { r.grow(g) } }
             y += row
         }
-        if (shopTab == 0) { text.color = INK; text.textSize = 15 * dp; c.drawText("Beat a boss: +${Save.COIN_PRIZE} coins and +${Save.HP_PRIZE} HP", w / 2, y + 24 * dp, text) }
+        if (shopTab == 0) { text.color = INK; text.textSize = 15 * dp; c.drawText("Beat a boss: +${Save.COIN_PRIZE} coins. The next one is bigger!", w / 2, y + 24 * dp, text) }
         button(c, x, h - 70 * dp, iw, 56 * dp, "Back", INK, WHITE, 20f) { shop = false }
     }
 
     private fun menu(c: Canvas, w: Float, h: Float) {
         if (shop) { shop(c, w, h); return }
         big(c, "Table Bots", w / 2, topPad + 96 * dp, 58f)
-        val x = 28 * dp; val iw = w - 56 * dp; var y = h - (if (mode == Mode.TWO) 362 else 418) * dp
+        val x = 28 * dp; val iw = w - 56 * dp; var y = h - (if (mode == Mode.TWO) 322 else 378) * dp
         val b = RectF(12 * dp, y - 14 * dp, w - 12 * dp, h - 12 * dp); fill.color = PAPER; c.drawRoundRect(b, 22 * dp, 22 * dp, fill); c.drawRoundRect(b, 22 * dp, 22 * dp, line)
         fun row(names: List<String>, on: Int, pick: (Int) -> Unit) { val g = 6 * dp; val bw = (iw - g * (names.size - 1)) / names.size
             names.forEachIndexed { i, s -> button(c, x + i * (bw + g), y, bw, 48 * dp, s, if (i == on) INK else SAND, if (i == on) WHITE else INK) { pick(i); save() } }; y += 58 * dp }
@@ -131,7 +131,7 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
         button(c, x, y, iw / 2 - 3 * dp, 48 * dp, "Name robots") { nameRobots() }
         button(c, x + iw / 2 + 3 * dp, y, iw / 2 - 3 * dp, 48 * dp, "Shop: ${r.save.coins} coins", SUN) { shop = true }; y += 58 * dp
         button(c, x, y, iw, 62 * dp, "Find a battlefield", SUN, size = 23f) { gl { r.choosePlace(metres, mode, skill) } }
-        text.textSize = 13 * dp; text.color = INK; c.drawText("Next boss: level ${r.save.wins + 1}. Build ${BuildConfig.VERSION_CODE}", w / 2, y + 88 * dp, text)
+        text.textSize = 13 * dp; text.color = INK; c.drawText("Next boss: ${Game.BOSS_HP + r.save.wins * Game.BOSS_GROWS} HP. Build ${BuildConfig.VERSION_CODE}", w / 2, y + 88 * dp, text)
     }
     private fun names() = Game.NAMES.mapIndexed { i, s -> prefs.getString("name$i", null)?.takeIf { it.isNotBlank() } ?: s }
     /** Leave a box empty to get the usual name back. */
@@ -159,21 +159,22 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
         fill.color = INK; c.drawRoundRect(RectF(w / 2 - 30 * dp, y, w / 2 + 30 * dp, y + 44 * dp), 14 * dp, 14 * dp, fill); text.color = WHITE; text.textSize = 24 * dp; c.drawText("${u.clock}", w / 2, y + 31 * dp, text)
         button(c, w - 84 * dp, y + 54 * dp, 72 * dp, 44 * dp, "Menu", size = 14f) { gl { r.menu() } }
         button(c, w / 2 - 74 * dp, y + 54 * dp, 148 * dp, 44 * dp, if (u.inside) "See my room" else "Be the robot", SUN, size = 15f) { release(); gl { r.swapView() } }
-        if (!u.inside) button(c, 12 * dp, y + 54 * dp, 92 * dp, 44 * dp, if (r.grass) "Hide grass" else "Show grass", size = 14f) { r.grass = !r.grass }
+        if (!u.inside) button(c, 12 * dp, y + 54 * dp, 86 * dp, 44 * dp, if (r.grass) "Hide grass" else "Show grass", size = 14f) { r.grass = !r.grass }
         big(c, if (u.tracking) u.say else "Move the phone slowly", w / 2, height * .3f, 40f)
         if (u.inside && u.eyes && u.mine) { // crosshair, and the power bar while Fire is held
             val cy = height / 2f; line.color = WHITE; c.drawCircle(w / 2, cy, 13 * dp, line); line.color = INK; fill.color = WHITE; c.drawCircle(w / 2, cy, 2.5f * dp, fill)
-            if (u.charge > 0) { fill.color = INK; c.drawRoundRect(RectF(w / 2 - 80 * dp, cy + 34 * dp, w / 2 + 80 * dp, cy + 54 * dp), 10 * dp, 10 * dp, fill); fill.color = if (u.charge > .8f) RED else SUN; c.drawRoundRect(RectF(w / 2 - 76 * dp, cy + 38 * dp, w / 2 - 76 * dp + 152 * dp * u.charge, cy + 50 * dp), 6 * dp, 6 * dp, fill) }
+            if (u.charge > 0) { fill.color = INK; c.drawRoundRect(RectF(w / 2 - 80 * dp, cy - 54 * dp, w / 2 + 80 * dp, cy - 34 * dp), 10 * dp, 10 * dp, fill); fill.color = if (u.charge > .8f) RED else SUN; c.drawRoundRect(RectF(w / 2 - 76 * dp, cy - 50 * dp, w / 2 - 76 * dp + 152 * dp * u.charge, cy - 38 * dp), 6 * dp, 6 * dp, fill) }
         }
         if (u.over) {
-            if (u.prize) { big(c, "+${Save.COIN_PRIZE} coins!", w / 2, height * .3f + 46 * dp, 32f, SUN); big(c, "+${Save.HP_PRIZE} HP for your team!", w / 2, height * .3f + 84 * dp, 26f) }
+            if (u.prize) { big(c, "+${Save.COIN_PRIZE} coins!", w / 2, height * .3f + 46 * dp, 32f, SUN); big(c, "The next boss has +${Game.BOSS_GROWS} HP!", w / 2, height * .3f + 84 * dp, 26f) }
             button(c, 28 * dp, h - 150 * dp, w - 56 * dp, 60 * dp, "Play again here", SUN, size = 22f) { gl { r.startBattle() } }
             button(c, 28 * dp, h - 82 * dp, w - 56 * dp, 52 * dp, "Find a new battlefield") { gl { r.choosePlace(metres, mode, skill) } }
         } else if (u.sheep) button(c, w / 2 - 90 * dp, h - 110 * dp, 180 * dp, 68 * dp, "Boom now!", SUN, size = 24f) { gl { r.withGame { boomNow() } } }
         if (!u.mine) { release(); return }
-        val gw = (w - 42 * dp) / 4; val thirdRow = if (Gun.entries.any { it.price > 0 && r.save.has(it) }) 50 * dp else 0f // once you own shop powers
-        for (g in Gun.entries) { val i = g.ordinal; if (g.price > 0 && !r.save.has(g)) continue; val gx = 12 * dp + i % 4 * (gw + 6 * dp); val gy = h - (268 - i / 4 * 50) * dp - thirdRow; val left = u.ammo[i]
-            button(c, gx, gy, gw, 44 * dp, if (g == Gun.MAGNET) (if (u.pull) "Magnet pull" else "Magnet push") else g.label, if (g == u.gun) SUN else PAPER, size = 14f, live = left > 0) { gl { r.withGame { pick(g) } } }
+        val gw = (w - 42 * dp) / 4; val thirdRow = if (Gun.entries.any { it.price > 0 && r.save.has(it) }) 18 * dp else 0f // once you own shop powers; rows get slimmer too
+        val bh = if (thirdRow > 0) 36 * dp else 44 * dp; val step = if (thirdRow > 0) 41 * dp else 50 * dp
+        for (g in Gun.entries) { val i = g.ordinal; if (g.price > 0 && !r.save.has(g)) continue; val gx = 12 * dp + i % 4 * (gw + 6 * dp); val gy = h - 268 * dp - thirdRow + i / 4 * step; val left = u.ammo[i]
+            button(c, gx, gy, gw, bh, if (g == Gun.MAGNET) (if (u.pull) "Magnet pull" else "Magnet push") else g.label, if (g == u.gun) SUN else PAPER, size = 14f, live = left > 0) { gl { r.withGame { pick(g) } } }
             if (left in 1..9) { fill.color = INK; c.drawCircle(gx + gw - 6 * dp, gy, 11 * dp, fill); text.color = WHITE; text.textSize = 13 * dp; c.drawText("$left", gx + gw - 6 * dp, gy + 5 * dp, text) } }
         val tip = if (!u.inside) u.gun.tip else if (u.gun == Gun.SHEEP || u.gun == Gun.MAGNET || u.gun == Gun.LASER || u.gun == Gun.PUNCH || u.gun.price in 10..20 && u.gun != Gun.TELEPORT) "Swipe to look, then tap Fire" else "Swipe to look. Hold Fire for more power"
         text.textSize = 14 * dp; val tw = text.measureText(tip) / 2 + 12 * dp; fill.color = INK; c.drawRoundRect(RectF(w / 2 - tw, h - 308 * dp - thirdRow, w / 2 + tw, h - 280 * dp - thirdRow), 12 * dp, 12 * dp, fill); text.color = WHITE; c.drawText(tip, w / 2, h - 289 * dp - thirdRow, text)

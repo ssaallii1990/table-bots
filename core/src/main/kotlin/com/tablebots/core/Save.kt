@@ -5,8 +5,6 @@ class Save {
     @Volatile var coins = 0; @Volatile var wins = 0
     private val extra = IntArray(Gun.entries.size); private val owned = BooleanArray(Gun.entries.size)
 
-    /** Each beaten boss gives the team this much more health, for good. */
-    val bonusHp get() = wins * HP_PRIZE
     fun has(g: Gun) = g.price == 0 || owned[g.ordinal]
     fun extra(g: Gun) = extra[g.ordinal]
     fun uses(g: Gun) = if (has(g)) g.ammo + extra[g.ordinal] else 0
@@ -22,7 +20,7 @@ class Save {
     fun text() = "$coins;$wins;" + Gun.entries.filter { extra(it) > 0 }.joinToString(",") { "${it.name}=${extra(it)}" } + ";" + Gun.entries.filter { owned[it.ordinal] }.joinToString(",") { it.name }
 
     companion object {
-        const val HP_PRIZE = 500; const val COIN_PRIZE = 10; const val MAX_EXTRA = 5
+        const val COIN_PRIZE = 10; const val MAX_EXTRA = 5
         fun read(s: String?) = Save().apply {
             val p = (s ?: "").split(';'); if (p.size < 4) return@apply
             coins = p[0].toIntOrNull()?.coerceAtLeast(0) ?: 0; wins = p[1].toIntOrNull()?.coerceAtLeast(0) ?: 0

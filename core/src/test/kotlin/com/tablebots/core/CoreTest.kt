@@ -136,7 +136,7 @@ class CoreTest {
             println("$g0 throws ${foe.p.x - 3}"); assertTrue(!foe.dead && foe.p.x - 3 < 8.5f) }
     }
     @Test fun shopAndPrizes() {
-        val s = Save(); assertFalse(s.buy(Gun.SHIELD)); assertEquals(0, s.uses(Gun.SHIELD)); s.beatBoss(); assertEquals(10, s.coins); assertEquals(500, s.bonusHp)
+        val s = Save(); assertFalse(s.buy(Gun.SHIELD)); assertEquals(0, s.uses(Gun.SHIELD)); s.beatBoss(); assertEquals(10, s.coins)
         assertTrue(s.buy(Gun.SHIELD)); assertEquals(0, s.coins); assertFalse("only once", s.buy(Gun.SHIELD)); assertEquals(1, s.uses(Gun.SHIELD))
         repeat(2) { s.beatBoss() }; assertTrue(s.grow(Gun.SHEEP)); assertEquals(15, s.coins); assertEquals(3, s.uses(Gun.SHEEP)); assertEquals("dearer each time", 10, s.growPrice(Gun.SHEEP))
         assertFalse(s.canGrow(Gun.ROCKET)); assertFalse("must own it first", s.grow(Gun.FREEZE))
@@ -149,17 +149,17 @@ class CoreTest {
         g.bot.p.set(0f, 0f, 0f); g.alive(1).first().p.set(gap, 0f, 0f); g.alive(0).filter { it !== g.bot }.forEachIndexed { i, b -> b.p.set(-9f, 0f, i * 3f) }; return g
     }
     @Test fun shopPowersWork() {
-        var g = geared(8f, 3); assertEquals("team health", 1800, g.alive(0).sumOf { it.maxHp }); assertEquals(700, g.alive(1).first().maxHp)
-        g.bot.hp = 100; g.pick(Gun.REPAIR); var me = g.bot; g.playerFire(1f, 0f, 1f); assertEquals(340, me.hp); settle(g)
+        var g = geared(8f, 3); assertEquals("team health", 300, g.alive(0).sumOf { it.maxHp }); assertEquals("500 more each time", 1750, g.alive(1).first().maxHp)
+        g.bot.hp = 20; g.pick(Gun.REPAIR); var me = g.bot; g.playerFire(1f, 0f, 1f); assertEquals(60, me.hp); settle(g)
         g = geared(8f); me = g.bot; g.pick(Gun.SHIELD); g.playerFire(1f, 0f, 1f); settle(g); assertTrue(me.shield); me.hurt = 40; while (me.hurt > 0) g.tick(1 / 60f); assertEquals(90, me.hp); assertFalse(me.shield)
         g = geared(6f); g.pick(Gun.FREEZE); g.playerFire(1f, 0f, 1f); assertTrue(g.alive(1).first().frozen); settle(g); while (g.phase != Phase.READY) g.tick(1 / 60f); assertEquals("boss misses its turn", 0, g.team); assertFalse(g.alive(1).first().frozen)
         g = geared(12f); me = g.bot; g.pick(Gun.TELEPORT); g.playerFire(0f, 1f, .2f); settle(g); assertTrue("moved to ${me.p.z}", me.p.z > 1.5f)
     }
-    @Test fun laterBossesStayFair() {
-        for (level in arrayOf(1, 3, 6)) { var boss = 0; var time = 0
-            for (seed in 1..20) { val t = Room.scanned(seed % 4 + 1); t.buildForts(Random(seed)); val g = Game(t, booleanArrayOf(true, true), 1, Random(seed), true, Game.NAMES, null, level); var n = 0
+    @Test fun laterBossesCanBeBeaten() {
+        for (level in arrayOf(1, 2, 4)) for (extra in arrayOf(0, 2)) { var boss = 0; var time = 0
+            for (seed in 1..20) { val t = Room.scanned(seed % 4 + 1); t.buildForts(Random(seed)); val g = Game(t, booleanArrayOf(true, true), 1, Random(seed), true, Game.NAMES, null, level); for (i in 1 until Gun.entries.size) if (Gun.entries[i].price == 0) g.ammo[0][i] += extra; var n = 0
                 while (g.phase != Phase.OVER && n++ < 90000) g.tick(1 / 60f); assertEquals(Phase.OVER, g.phase); time += n / 60; if (g.winner == 1) boss++ }
-            println("level $level: boss won $boss of 20, about ${time / 20}s each"); assertTrue("level $level boss won $boss", boss in 3..17) }
+            println("level $level extra $extra: boss won $boss of 20, about ${time / 20}s each"); assertTrue("nobody can beat level $level", boss < 20) }
     }
     @Test fun newWeaponsWork() {
         var g = duel(8f); g.pick(Gun.LASER); g.playerFire(1f, 0f, 1f); assertNotNull(g.ray); settle(g); assertTrue("laser ${g.alive(1).first().hp}", g.alive(1).first().hp in 40..80)

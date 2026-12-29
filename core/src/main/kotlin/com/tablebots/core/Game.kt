@@ -12,7 +12,7 @@ class Vec(@JvmField var x: Float = 0f, @JvmField var y: Float = 0f, @JvmField va
 
 enum class Gun(val label: String, val lift: Float, val ammo: Int, val blast: Float, val damage: Int, val tip: String, val price: Int = 0) {
     ROCKET("Rocket", .6f, 99, 2.1f, 50, "Pull the red pad to aim, let go to fire"),
-    BOMB("Bomb", .95f, 5, 2.4f, 55, "Boing! It explodes after 3 seconds"),
+    BOMB("Bomb", .95f, 4, 2.4f, 55, "Boing! It explodes after 3 seconds"),
     SHEEP("Sheep", 0f, 2, 2.8f, 65, "Pick a direction and set the sheep free"),
     METEOR("Meteors", .7f, 1, 2.1f, 25, "Throw the flare, then look up!"),
     MAGNET("Magnet", 0f, 2, 4.5f, 8, "Tap the magnet again to swap push and pull"),
@@ -52,7 +52,7 @@ enum class Snd { FIRE, BOOM, JUMP, ZAP, FALL, BAA, WIN }
 /** Turn-based robot battle on a [Terrain]. No Android in here, so all of it is tested on a computer. */
 class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, private val rng: Random = Random.Default, val boss: Boolean = false, names: List<String> = NAMES,
     /** Uses of each weapon for human teams, from the shop; null for the standard set. */ gear: IntArray? = null,
-    /** Bosses beaten so far: each one makes the team healthier and the next boss tougher. */ val level: Int = 0, private val sound: (Snd) -> Unit = {}) {
+    /** Bosses beaten so far: each one gives the next boss more health. */ val level: Int = 0, private val sound: (Snd) -> Unit = {}) {
     val bots = ArrayList<Bot>(); val bits = ArrayList<Bit>(); val blasts = ArrayList<Blast>(); val pops = ArrayList<Pop>()
     val rain = ArrayList<Drop>()
     var ray: Ray? = null
@@ -61,8 +61,6 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
     var gun = Gun.ROCKET; var pull = false; var clock = TURN; var say = ""
     var winner = -1
     val ammo = Array(2) { t -> if (gear != null && !computer[t]) gear.copyOf() else IntArray(Gun.entries.size) { g -> Gun.entries[g].let { if (it.price > 0) 0 else it.ammo } } }
-    /** Later bosses hit harder. */
-    private val might get() = if (bot.boss) 1 + level * BOSS_MIGHT else 1f
     private val next = IntArray(2); private var t = 0f
     private class Plan(val gun: Gun, var dx: Float, var dz: Float, var power: Float, val score: Float)
     private var plan: Plan? = null; private var aiT = 0f; private var aiGo = 0f; private var aiAng = 0f; private var aiFire = 0f; private var aiTries = 0
@@ -71,7 +69,7 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
         val off = rng.nextFloat() * 6.28f
         for (i in 0 until 6) {
             if (boss && i % 2 == 1 && i > 1) continue // the boss fights alone
-            val b = if (boss && i == 1) Bot(1, names[6], true, BOSS_HP + level * BOSS_GROWS) else Bot(i % 2, names[i % 2 * 3 + i / 2], maxHp = 100 + if (boss) level * Save.HP_PRIZE / 3 else 0)
+            val b = if (boss && i == 1) Bot(1, names[6], true, BOSS_HP + level * BOSS_GROWS) else Bot(i % 2, names[i % 2 * 3 + i / 2])
             for (k in 0 until 400) {
                 val a = off + (i + .5f + rnd(-.3f, .3f) * (1 + k / 60f)) * PI.toFloat() / 3; val r = terrain.radius * rnd(.3f, .85f)
                 val x = cos(a) * r; val z = sin(a) * r; val y = terrain.h(x, z)
@@ -247,7 +245,7 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
         val o = reach(bot, dx, dz); val y = bot.p.y + .6f * bot.size; val far = 1.6f * bot.size
         ray = Ray(Vec(bot.p.x, y, bot.p.z), Vec(bot.p.x + dx * far, y, bot.p.z + dz * far), Gun.PUNCH)
         if (o == null) { sound(Snd.JUMP); return }
-        sound(Snd.BOOM); o.hurt += (Gun.PUNCH.damage * might).roundToInt(); o.v.set(dx * 4 / o.weight, 5f / o.weight, dz * 4 / o.weight); o.p.y += .05f; o.ground = false
+        sound(Snd.BOOM); o.hurt += Gun.PUNCH.damage; o.v.set(dx * 4 / o.weight, 5f / o.weight, dz * 4 / o.weight); o.p.y += .05f; o.ground = false
         pops += Pop(Vec(o.p.x, o.p.y + 1.8f * o.size, o.p.z), "POW!")
     }
     private fun stepRain(dt: Float) {
@@ -270,7 +268,7 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
             if (b.dead) continue
             val dx = b.p.x - p.x; val dy = b.p.y + .5f * b.size - p.y; val dz = b.p.z - p.z; val d = max(0f, sqrt(dx * dx + dy * dy + dz * dz) - (b.size - 1) * .7f)
             if (d > g.blast + .4f) continue
-            val f = (1.15f - d / (g.blast + .4f)).coerceIn(.12f, 1f); b.hurt += (g.damage * f * might).roundToInt()
+            val f = (1.15f - d / (g.blast + .4f)).coerceIn(.12f, 1f); b.hurt += (g.damage * f).roundToInt()
             val l = hypot(dx, dz); val a = rnd(0f, 6.28f)
             val ux = if (l < .1f) cos(a) else dx / l; val uz = if (l < .1f) sin(a) else dz / l
             val k = f * (if (g == Gun.LASER) .35f else if (g == Gun.PARTY) .6f else 1f) / b.weight
@@ -290,7 +288,7 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
         sound(Snd.ZAP); beam = Beam(bot, dx, dz, pull)
         for (o in bots) { val f = pullOn(bot, dx, dz, o) ?: continue; // a shove of about 25 cm, softer when you are right next to them
             val s = MAGNET_PUSH * (f.y / 2.5f).coerceIn(.5f, 1f) * if (pull) -1 else 1
-            o.hurt += (Gun.MAGNET.damage * might).roundToInt(); o.v.set(f.x * s / o.weight, 3.5f / o.weight, f.z * s / o.weight); o.p.y += .05f; o.ground = false }
+            o.hurt += Gun.MAGNET.damage; o.v.set(f.x * s / o.weight, 3.5f / o.weight, f.z * s / o.weight); o.p.y += .05f; o.ground = false }
     }
 
     /* ---- the computer player ---- */
@@ -378,8 +376,7 @@ class Game(val terrain: Terrain, val computer: BooleanArray, val skill: Int, pri
         const val NOSE = .25f
         val TEAMS = arrayOf("Red", "Blue")
         const val BOSS_HP = 250
-        const val BOSS_GROWS = 150
-        const val BOSS_MIGHT = 1f
+        const val BOSS_GROWS = 500
         const val METEORS = 6
         const val LITTLE = 5
         const val MAGNET_PUSH = 4.2f

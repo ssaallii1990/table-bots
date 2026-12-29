@@ -6,7 +6,7 @@ Tiny robots battle around your real room. An Android AR app (Kotlin, ARCore).
 2. Walk around it. The phone scans the room into 5 cm squares: tables and sofas become cliffs, bottles and other small things become grassy hills. Tap clear glass to add a hill by hand, because depth cameras cannot see through-glass shapes reliably.
 3. Toy-brick forts land on the flat spots, floor and table alike, and two teams of three robots take turns: rocket, bouncy bomb, robot sheep, meteor shower, magnet, laser, party bomb, mega punch. Explosions break forts and dig holes in hills, but never in the real floor or table.
 4. Play the computer, a friend, or team up against one giant boss robot. You can name every robot.
-5. Every boss you beat gives 10 coins and 500 more HP for your team, and the next boss is tougher. Spend coins in the shop on new powers (repair, shield, freeze ray, teleport) and extra uses.
+5. Every boss you beat gives 10 coins, and the next boss has 500 more HP. Spend coins in the shop on new powers (repair, shield, freeze ray, teleport) and extra uses.
 6. Tap **Be the robot** to play in first person inside the scanned world, sitting down if you like. Swipe or turn the phone to look, hold Fire for more power.
 
 **Install:** Releases → `latest` → `tablebots-latest.apk` (needs an ARCore phone).
