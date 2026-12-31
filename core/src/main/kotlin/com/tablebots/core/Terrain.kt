@@ -70,6 +70,33 @@ class Terrain(val radius: Float) {
         version++
     }
 
+    /** A made-up land for playing without scanning a room: round hills to dig, and solid blocks with a ramp up. */
+    fun randomLand(rng: Random) {
+        ground.fill(0f); base.fill(0f); dug.fill(false); bricks.forEach { it.clear() }
+        fun rnd(a: Float, b: Float) = a + rng.nextFloat() * (b - a)
+        repeat((radius * rnd(.4f, .75f)).roundToInt().coerceIn(3, 11)) {
+            val a = rnd(0f, 2 * PI.toFloat()); val r = sqrt(rng.nextFloat()) * radius * .9f; val x = cos(a) * r; val z = sin(a) * r
+            val high = rnd(1f, 2f + radius * .1f); val wide = high * rnd(2f, 2.8f) // wide enough to walk up
+            for (i in 0 until n) for (j in 0 until n) { val s = hypot(mid(i) - x, mid(j) - z) / wide; if (s < 1) ground[i * n + j] = max(ground[i * n + j], high * (1 - s * s) * (1 - s * s)) }
+        }
+        val blocks = ArrayList<FloatArray>(); val want = if (radius < 7) 1 else 1 + rng.nextInt((radius / 4).toInt())
+        var tries = 0
+        while (blocks.size < want && tries++ < 60) {
+            val a = rnd(0f, 2 * PI.toFloat()); val r = rnd(.3f, .65f) * radius; val x = cos(a) * r; val z = sin(a) * r
+            val hx = rnd(1.1f, .8f + radius * .13f); val hz = rnd(1.1f, .8f + radius * .13f); val high = rnd(1.4f, 1.6f + radius * .12f); val long = high / .8f
+            if (blocks.any { hypot(it[0] - x, it[1] - z) < it[2] + max(hx, hz) + long + 1 }) continue
+            blocks += floatArrayOf(x, z, max(hx, hz) + long)
+            val alongX = abs(x) > abs(z); val to = if (alongX) -sign(x) else -sign(z) // the ramp faces the middle
+            for (i in 0 until n) for (j in 0 until n) {
+                val dx = mid(i) - x; val dz = mid(j) - z; val at = i * n + j
+                val out = if (alongX) dx * to - hx else dz * to - hz; val side = abs(if (alongX) dz else dx)
+                val y = if (abs(dx) <= hx && abs(dz) <= hz) high else if (out > 0 && out < long && side < 1.05f) high - out * .8f else continue
+                ground[at] = y; base[at] = y
+            }
+        }
+        version++
+    }
+
     /** Toy-brick forts on flat spots, on the floor or on a table top. */
     fun buildForts(rng: Random) {
         bricks.forEach { it.clear() }

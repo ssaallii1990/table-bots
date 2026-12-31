@@ -9,6 +9,7 @@ Tiny robots battle around your real room. An Android AR app (Kotlin, ARCore).
 5. Every boss you beat gives 10 coins, and the next boss has 500 more HP. Spend coins in the shop on new powers (repair, shield, freeze ray, teleport) and extra uses.
 6. Tap **Be the robot** to play in first person inside the scanned world, sitting down if you like. Swipe or turn the phone to look, hold Fire for more power.
 7. Hold the phone upright or sideways. Turn it in the menu, or tap **Turn** during a battle.
+8. No room to scan? Pick **Random land** on the home page to play in a made-up world, with no camera needed.
 
 **Install:** Releases → `latest` → `tablebots-latest.apk` (needs an ARCore phone).
 

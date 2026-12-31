@@ -59,6 +59,9 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
     /** True: play from inside the battlefield. False: look down on it in the real room. */
     @Volatile var inside = false
 
+    /** True: a made-up land with no camera. False: the scanned room. */
+    @Volatile var made = false; private var landSeed = 0
+
     private var stage = Stage.MENU
     private var metres = 2; private var mode = Mode.ONE; private var skill = 0
     /** Three red names, three blue, then the boss. */
@@ -77,18 +80,22 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
     private val view = FloatArray(16); private val proj = FloatArray(16); private val model = FloatArray(16); private val mvp = FloatArray(16); private val tmp = FloatArray(16)
 
     /* ---- called through queueEvent ---- */
-    fun choosePlace(size: Int, how: Mode, hard: Int) { metres = size; mode = how; skill = hard; stage = Stage.PLACE }
+    fun choosePlace(size: Int, how: Mode, hard: Int) { metres = size; mode = how; skill = hard; made = false; inside = false; stage = Stage.PLACE }
+    fun randomBattle(size: Int, how: Mode, hard: Int) {
+        metres = size; mode = how; skill = hard; made = true; inside = true; landSeed = Random.nextInt(); terrain = Terrain(metres / 2f / UNIT_M); startBattle()
+    }
     fun placeHere() {
         val p = spot ?: return
         anchor?.detach(); anchor = session?.createAnchor(p) ?: return
         terrain = Terrain(metres / 2f / UNIT_M); scanner = Scanner(terrain); hills.clear(); coverage = 0f; stage = Stage.SCAN
     }
     fun startBattle() {
-        rescan(); terrain.buildForts(Random.Default)
+        // the seed brings the same land back, mended, for another go
+        if (made) { val rng = Random(landSeed); terrain.randomLand(rng); terrain.buildForts(rng) } else { rescan(); terrain.buildForts(Random.Default) }
         game = Game(terrain, booleanArrayOf(false, mode != Mode.TWO), skill, Random.Default, mode == Mode.BOSS, names, save.loadout(), save.wins, play); prized = false; eye.reset(); held = 0f; stage = Stage.PLAY
     }
     fun swapView() { inside = !inside; eye.reset(); phone = null; held = 0f }
-    fun turn(right: Float, up: Float) { eye.turn(right, up) }
+    fun turn(right: Float, up: Float) { if (inside) eye.turn(right, up) else eye.orbit(right, up) }
     /** First person: how long Fire was held sets the power. */
     fun letGo() { val g = game; if (g != null && held > 0f && eye.inside(g)) g.playerFire(sin(eye.yaw), cos(eye.yaw), power(), eye.pitch); held = 0f }
     private fun power() = (held / 1.3f).coerceIn(.08f, 1f)
@@ -142,8 +149,10 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
     override fun onDrawFrame(gl: GL10?) {
         glClearColor(.17f, .56f, .61f, 1f); glDepthMask(true); glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
         val now = System.nanoTime(); val dt = ((now - lastTime) / 1e9f).coerceIn(0f, .05f); lastTime = now; clock += dt
+        val g0 = game
+        if (made && stage == Stage.PLAY && g0 != null) { virtual(g0, null, dt); onFrame(); return }
         val s = session
-        if (s == null) { onFrame(); return }
+        if (s == null) { ui = Ui(stage, false); onFrame(); return }
         try {
             s.setCameraTextureName(tex); s.setDisplayGeometry(rotation(), w, h)
             val f = s.update(); frame = f
@@ -158,7 +167,7 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
                 Stage.SCAN -> { val a = anchor
                     if (ok && a != null) { fieldMatrix(a.pose); scan(f, s, a); drawWorld(emptyList(), null) }
                     ui = Ui(stage, ok, coverage = coverage) }
-                Stage.PLAY -> { val g = game; val a = anchor; if (g != null && a != null) { if (inside) firstPerson(g, if (ok) cam.displayOrientedPose else null, dt) else battle(g, a, ok, dt) } }
+                Stage.PLAY -> { val g = game; val a = anchor; if (g != null && a != null) { if (inside) virtual(g, if (ok) cam.displayOrientedPose else null, dt) else battle(g, a, ok, dt) } }
             }
         } catch (e: CameraNotAvailableException) { Log.w("TableBots", "camera", e) }
         onFrame()
@@ -213,19 +222,20 @@ class ArRenderer(private val rotation: () -> Int, private val play: (Snd) -> Uni
         publish(g, ok, null)
     }
 
-    /** Needs no view of the real room, so it can be played sitting down. */
-    private fun firstPerson(g: Game, pose: Pose?, dt: Float) {
+    /** Drawn with no view of the real room, so it can be played sitting down: the robot's eyes, or a made-up land from above. */
+    private fun virtual(g: Game, pose: Pose?, dt: Float) {
         // turning the phone turns the robot's head, on top of swiping
         val now = pose?.let { val z = it.zAxis; val y = it.yAxis; floatArrayOf(atan2(y[0] - z[0], y[2] - z[2]), asin((-z[1]).coerceIn(-1f, 1f))) }
         val was = phone; phone = now
         if (now != null && was != null) { var d = now[0] - was[0]; if (d > PI_F) d -= 2 * PI_F; if (d < -PI_F) d += 2 * PI_F; if (abs(d) < .5f) eye.turn(-d, now[1] - was[1]) }
-        direction(walkX, walkY)?.let { g.move(aimDir[0] * (.3f + it), aimDir[1] * (.3f + it), dt) }
+        if (inside || !aiming) direction(walkX, walkY)?.let { g.move(aimDir[0] * (.3f + it), aimDir[1] * (.3f + it), dt) }
         repeat(3) { g.tick(dt / 3) }
-        eye.update(g, dt)
-        val mine = eye.inside(g)
-        held = if (aiming && g.myTurn) held + dt else if (g.myTurn) held else 0f
+        if (inside) eye.update(g, dt) else eye.above(g, dt)
+        val mine = inside && eye.inside(g)
+        held = if (!inside) 0f else if (aiming && g.myTurn) held + dt else if (g.myTurn) held else 0f
         if (mine && g.phase == Phase.PLAY) g.bot.yaw = eye.yaw
-        val dots = if (held > 0f && mine) g.aimLine(sin(eye.yaw), cos(eye.yaw), power(), eye.pitch).drop(1) else emptyList()
+        val dots = if (!inside) (if (aiming && g.myTurn) direction(aimX, aimY)?.let { g.aimLine(aimDir[0], aimDir[1], it) } else null) ?: emptyList()
+            else if (held > 0f && mine) g.aimLine(sin(eye.yaw), cos(eye.yaw), power(), eye.pitch).drop(1) else emptyList()
         Matrix.setLookAtM(view, 0, eye.p.x, eye.p.y, eye.p.z, eye.look.x, eye.look.y, eye.look.z, 0f, 1f, 0f); Matrix.setIdentityM(model, 0)
         Matrix.perspectiveM(proj, 0, if (w > h) 50f else 72f, w / h.toFloat(), .06f, 260f)
         glClearColor(.55f, .82f, .96f, 1f); glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)

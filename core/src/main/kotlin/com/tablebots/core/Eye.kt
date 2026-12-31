@@ -19,6 +19,18 @@ class Eye {
     /** Is the player seeing through this robot right now? */
     fun inside(g: Game) = !g.computer[g.team] && g.phase != Phase.OVER && !g.bot.dead && g.bot.fall == 0f
 
+    private var round = 0f; private var tilt = .75f; private val mid = Vec()
+    /** Swiping while looking from above walks the camera around the land. */
+    fun orbit(right: Float, up: Float) { round += right; tilt = (tilt - up).coerceIn(.3f, 1.35f) }
+    /** Looks down on the action, for lands that are not in the real room. */
+    fun above(g: Game, dt: Float) {
+        val f = g.shot?.p ?: g.rain.firstOrNull { it.wait <= 0 }?.p ?: g.blasts.firstOrNull()?.p ?: g.bot.p
+        val k = if (fresh) 1f else min(1f, dt * 3); fresh = false; whose = null
+        mid.set(mid.x + (f.x - mid.x) * k, mid.y + (max(0f, f.y) - mid.y) * k, mid.z + (f.z - mid.z) * k)
+        val far = 9f + g.terrain.radius * .7f; val x = mid.x + sin(round) * cos(tilt) * far; val z = mid.z + cos(round) * cos(tilt) * far
+        p.set(x, max(mid.y + sin(tilt) * far, max(0f, g.terrain.h(x, z)) + 1.5f), z); look.set(mid.x, mid.y, mid.z)
+    }
+
     fun update(g: Game, dt: Float) {
         val b = g.bot
         if (inside(g)) {

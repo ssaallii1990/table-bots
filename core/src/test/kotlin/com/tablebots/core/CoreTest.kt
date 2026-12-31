@@ -161,6 +161,35 @@ class CoreTest {
                 while (g.phase != Phase.OVER && n++ < 90000) g.tick(1 / 60f); assertEquals(Phase.OVER, g.phase); time += n / 60; if (g.winner == 1) boss++ }
             println("level $level extra $extra: boss won $boss of 20, about ${time / 20}s each"); assertTrue("nobody can beat level $level", boss < 20) }
     }
+    @Test fun randomLandsAreGoodToPlayOn() {
+        for (r in arrayOf(5f, 10f, 15f)) { var least = 1f
+            for (seed in 1..60) { val t = Terrain(r); t.randomLand(Random(seed)); val n = t.n
+                assertTrue("some land", t.ground.any { it > 1f }); assertTrue(t.ground.all { it in 0f..6f }); for (k in t.ground.indices) assertTrue(t.base[k] <= t.ground[k])
+                // walk from the lowest spot: how much of the land can be reached on foot?
+                fun ok(k: Int) = hypot(t.mid(k / n), t.mid(k % n)) < r
+                val all = t.ground.indices.count { ok(it) }; val seen = BooleanArray(n * n); val go = ArrayDeque<Int>(); go += t.ground.indices.filter { ok(it) }.minByOrNull { t.ground[it] }!!; seen[go[0]] = true; var c = 0
+                while (go.isNotEmpty()) { val k = go.removeFirst(); c++
+                    for ((a, b) in listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)) { val i = k / n + a; val j = k % n + b; val o = i * n + j; if (t.inside(i, j) && ok(o) && !seen[o] && t.ground[o] - t.ground[k] < .55f) { seen[o] = true; go += o } } }
+                least = minOf(least, c / all.toFloat()) }
+            println("random land radius $r: at least ${(least * 100).toInt()}% walkable"); assertTrue("walkable $least", least > .85f) }
+        val a = Terrain(10f); a.randomLand(Random(7)); val b = Terrain(10f); b.randomLand(Random(7)); assertArrayEquals(a.ground, b.ground, 0f); b.randomLand(Random(8)); assertFalse(a.ground.contentEquals(b.ground))
+    }
+    @Test fun randomBattlesFinish() {
+        val wins = IntArray(3)
+        for (r in arrayOf(5f, 10f, 15f)) for (seed in 1..20) { val rng = Random(seed * 7919 + r.toInt()); val t = Terrain(r); t.randomLand(rng); t.buildForts(rng); val g = Game(t, booleanArrayOf(true, true), 1, rng); var n = 0
+            while (g.phase != Phase.OVER && n++ < 90000) g.tick(1 / 60f); assertEquals(Phase.OVER, g.phase); wins[g.winner + 1]++ }
+        println("random battles: draws ${wins[0]}, red ${wins[1]}, blue ${wins[2]}")
+    }
+    /** Pictures of random lands, to check by eye. Runs only when LAND_OUT is set. */
+    @Test fun randomLandPictures() {
+        val dir = System.getenv("LAND_OUT"); org.junit.Assume.assumeNotNull(dir); val cams = ArrayList<List<Float>>()
+        for (k in 0..3) { val rng = Random(k + 3); val t = Terrain(if (k == 3) 15f else 10f); t.randomLand(rng); t.buildForts(rng); val g = Game(t, booleanArrayOf(false, true), 1, rng); repeat(100) { g.tick(1 / 60f) }
+            val e = Eye(); if (k < 2) e.update(g, .1f) else e.above(g, .1f)
+            val m = Mesh(); Scene.outside(t, m); Scene.land(t, m); Scene.bricks(t, m); Scene.ring(t, m); Scene.actors(g, m, 1f, emptyList(), if (k < 2) e else null); if (k < 2) Scene.launcher(g, e, m, 0f)
+            cams += listOf(e.p.x, e.p.y, e.p.z, e.look.x, e.look.y, e.look.z)
+            val b = java.nio.ByteBuffer.allocate(m.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN); b.asFloatBuffer().put(m.data, 0, m.size); java.io.File(dir, "e${k + 1}.bin").writeBytes(b.array()) }
+        java.io.File(dir, "eye.json").writeText(cams.toString())
+    }
     @Test fun newWeaponsWork() {
         var g = duel(8f); g.pick(Gun.LASER); g.playerFire(1f, 0f, 1f); assertNotNull(g.ray); settle(g); assertTrue("laser ${g.alive(1).first().hp}", g.alive(1).first().hp in 40..80)
         g = duel(8f); g.terrain.addHill(4f, 0f); g.pick(Gun.LASER); g.playerFire(1f, 0f, 1f); settle(g); assertEquals("a hill stops the laser", 100, g.alive(1).first().hp)

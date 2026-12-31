@@ -39,6 +39,9 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-black", Typeface.NORMAL); textAlign = Paint.Align.CENTER }
     private class Btn(val box: RectF, val tap: () -> Unit)
     private var buttons = ArrayList<Btn>()
+    private var random = prefs.getBoolean("random", false)
+    private fun again() = gl { if (r.made) r.randomBattle(metres, mode, skill) else r.choosePlace(metres, mode, skill) }
+    private fun find() = gl { if (random) r.randomBattle(metres, mode, skill) else r.choosePlace(metres, mode, skill) }
     private var topPad = 0f; private var botPad = 0f
     /** Keeps buttons clear of the camera hole when the phone is held sideways. */
     private var sidePad = 0f
@@ -82,8 +85,9 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
     override fun onDraw(c: Canvas) {
         buttons = ArrayList(); val u = r.ui; val w = width.toFloat(); val h = height - botPad
         if (u.stage == Stage.MENU) turnTo(Turn.FREE) else if (turn == Turn.FREE && width > 0) turnTo(if (wide) Turn.WIDE else Turn.TALL)
-        problem?.let { note(c, it, height * .4f); return }
         val p = 16 * dp + sidePad
+        problem?.takeIf { u.stage != Stage.MENU && !r.made }?.let { // a random land works without the camera
+            val y = note(c, "$it You can still play on a random land.", height * .3f); button(c, w / 2 - 60 * dp, y + 14 * dp, 120 * dp, 52 * dp, "Menu") { gl { r.menu() } }; return }
         when (u.stage) {
             Stage.MENU -> menu(c, w, h)
             Stage.PLACE -> {
@@ -130,20 +134,21 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
 
     private fun menu(c: Canvas, w: Float, h: Float) {
         if (shop) { shop(c, w, h); return }
-        val rh = if (wide) 40 * dp else 48 * dp; val step = if (wide) 47 * dp else 58 * dp
-        val tall = step * (if (mode == Mode.TWO) 3 else 4) + (if (wide) 100 else 122) * dp
+        val rh = if (wide) 38 * dp else 48 * dp; val step = if (wide) 44 * dp else 58 * dp
+        val tall = step * (if (mode == Mode.TWO) 4 else 5) + (if (wide) 100 else 122) * dp
         val x = if (wide) w * .43f else 28 * dp; val iw = w - x - 28 * dp - sidePad; var y = if (wide) (h - tall) / 2 + 10 * dp else h - 12 * dp - tall
         if (wide) big(c, "Table Bots", (sidePad + x) / 2, h / 2 + 14 * dp, 42f) else big(c, "Table Bots", w / 2, topPad + 96 * dp, 58f)
         val b = RectF(x - 16 * dp, y - 14 * dp, x + iw + 16 * dp, y + tall - 4 * dp); fill.color = PAPER; c.drawRoundRect(b, 22 * dp, 22 * dp, fill); c.drawRoundRect(b, 22 * dp, 22 * dp, line)
         fun row(names: List<String>, on: Int, pick: (Int) -> Unit) { val g = 6 * dp; val bw = (iw - g * (names.size - 1)) / names.size
             names.forEachIndexed { i, s -> button(c, x + i * (bw + g), y, bw, rh, s, if (i == on) INK else SAND, if (i == on) WHITE else INK) { pick(i); save() } }; y += step }
+        row(listOf("My room", "Random land"), if (random) 1 else 0) { random = it == 1 }
         row(Mode.entries.map { it.label }, mode.ordinal) { mode = Mode.entries[it] }
         if (mode != Mode.TWO) row(listOf("Easy", "Medium", "Hard"), skill) { skill = it }
         text.color = INK; text.textSize = 15 * dp; c.drawText("Size of the battlefield", x + iw / 2, y + 14 * dp, text); y += 24 * dp
-        row(listOf("1 metre", "2 metres", "3 metres"), metres - 1) { metres = it + 1 }
+        row(if (random) listOf("Small", "Medium", "Big") else listOf("1 metre", "2 metres", "3 metres"), metres - 1) { metres = it + 1 }
         button(c, x, y, iw / 2 - 3 * dp, rh, "Name robots") { nameRobots() }
         button(c, x + iw / 2 + 3 * dp, y, iw / 2 - 3 * dp, rh, "Shop: ${r.save.coins} coins", SUN) { shop = true }; y += step
-        val fh = if (wide) 44 * dp else 62 * dp; button(c, x, y, iw, fh, "Find a battlefield", SUN, size = 23f) { gl { r.choosePlace(metres, mode, skill) } }
+        val fh = if (wide) 44 * dp else 62 * dp; button(c, x, y, iw, fh, if (random) "Make a random land" else "Find a battlefield", SUN, size = 23f) { find() }
         text.textSize = 13 * dp; text.color = INK; c.drawText("Next boss: ${Game.BOSS_HP + r.save.wins * Game.BOSS_GROWS} HP. Build ${BuildConfig.VERSION_CODE}", x + iw / 2, y + fh + (if (wide) 17 else 22) * dp, text)
     }
     private fun names() = Game.NAMES.mapIndexed { i, s -> prefs.getString("name$i", null)?.takeIf { it.isNotBlank() } ?: s }
@@ -159,7 +164,7 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
         AlertDialog.Builder(context).setTitle("Name your robots").setView(ScrollView(context).apply { addView(list) }).setNegativeButton("Cancel", null)
             .setPositiveButton("Save") { _, _ -> prefs.edit().apply { boxes.forEachIndexed { i, b -> putString("name$i", b.text.toString().trim()) } }.apply(); r.names = names() }.show()
     }
-    private fun save() { prefs.edit().putInt("mode", mode.ordinal).putInt("skill", skill).putInt("metres", metres).apply(); invalidate() }
+    private fun save() { prefs.edit().putInt("mode", mode.ordinal).putInt("skill", skill).putInt("metres", metres).putBoolean("random", random).apply(); invalidate() }
 
     private fun tags(c: Canvas, u: Ui) {
         for (t in u.tags) { text.textSize = 13 * dp; val tw = text.measureText(t.text) / 2 + 7 * dp; val b = RectF(t.x - tw, t.y - 11 * dp, t.x + tw, t.y + 11 * dp)
@@ -196,15 +201,15 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
         tags(c, u)
         val p = 12 * dp + sidePad; val y = topPad + 10 * dp; val corner = p + 142 * dp
         bars(c, u, w, y, corner, (w - 2 * corner - 72 * dp) / 2)
-        button(c, p, y, 132 * dp, 44 * dp, if (u.inside) "See my room" else "Be the robot", SUN, size = 15f) { release(); gl { r.swapView() } }
+        button(c, p, y, 132 * dp, 44 * dp, if (!u.inside) "Be the robot" else if (r.made) "See from above" else "See my room", SUN, size = 15f) { release(); gl { r.swapView() } }
         button(c, w - p - 64 * dp, y, 64 * dp, 44 * dp, "Menu", size = 14f) { gl { r.menu() } }
         button(c, w - p - 132 * dp, y, 62 * dp, 44 * dp, "Turn", size = 14f) { turnTo(Turn.TALL) }
-        if (!u.inside) button(c, p, y + 50 * dp, 92 * dp, 40 * dp, if (r.grass) "Hide grass" else "Show grass", size = 14f) { r.grass = !r.grass }
+        if (!u.inside && !r.made) button(c, p, y + 50 * dp, 92 * dp, 40 * dp, if (r.grass) "Hide grass" else "Show grass", size = 14f) { r.grass = !r.grass }
         middle(c, u, w)
         if (u.over) {
             prize(c, u, w); val bw = (w - 2 * p - 12 * dp) / 2
-            button(c, p, h - 76 * dp, bw, 60 * dp, "Play again here", SUN, size = 20f) { gl { r.startBattle() } }
-            button(c, p + bw + 12 * dp, h - 76 * dp, bw, 60 * dp, "Find a new battlefield") { gl { r.choosePlace(metres, mode, skill) } }
+            button(c, p, h - 76 * dp, bw, 60 * dp, if (r.made) "Same land again" else "Play again here", SUN, size = 20f) { gl { r.startBattle() } }
+            button(c, p + bw + 12 * dp, h - 76 * dp, bw, 60 * dp, if (r.made) "New random land" else "Find a new battlefield") { again() }
         } else if (u.sheep) button(c, w / 2 - 90 * dp, h - 90 * dp, 180 * dp, 68 * dp, "Boom now!", SUN, size = 24f) { gl { r.withGame { boomNow() } } }
         if (!u.mine) { release(); return }
         val x = p + 154 * dp; val room = w - 2 * x; val n = Gun.entries.count { it.price == 0 || r.save.has(it) }
@@ -218,13 +223,13 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
         val y = topPad + 12 * dp; bars(c, u, w, y, 12 * dp, (w - 96 * dp) / 2)
         button(c, w - 84 * dp, y + 54 * dp, 72 * dp, 44 * dp, "Menu", size = 14f) { gl { r.menu() } }
         button(c, w - 84 * dp, y + 104 * dp, 72 * dp, 44 * dp, "Turn", size = 14f) { turnTo(Turn.WIDE) }
-        button(c, w / 2 - 74 * dp, y + 54 * dp, 148 * dp, 44 * dp, if (u.inside) "See my room" else "Be the robot", SUN, size = 15f) { release(); gl { r.swapView() } }
-        if (!u.inside) button(c, 12 * dp, y + 54 * dp, 86 * dp, 44 * dp, if (r.grass) "Hide grass" else "Show grass", size = 14f) { r.grass = !r.grass }
+        button(c, w / 2 - 74 * dp, y + 54 * dp, 148 * dp, 44 * dp, if (!u.inside) "Be the robot" else if (r.made) "See from above" else "See my room", SUN, size = 15f) { release(); gl { r.swapView() } }
+        if (!u.inside && !r.made) button(c, 12 * dp, y + 54 * dp, 86 * dp, 44 * dp, if (r.grass) "Hide grass" else "Show grass", size = 14f) { r.grass = !r.grass }
         middle(c, u, w)
         if (u.over) {
             prize(c, u, w)
-            button(c, 28 * dp, h - 150 * dp, w - 56 * dp, 60 * dp, "Play again here", SUN, size = 22f) { gl { r.startBattle() } }
-            button(c, 28 * dp, h - 82 * dp, w - 56 * dp, 52 * dp, "Find a new battlefield") { gl { r.choosePlace(metres, mode, skill) } }
+            button(c, 28 * dp, h - 150 * dp, w - 56 * dp, 60 * dp, if (r.made) "Same land again" else "Play again here", SUN, size = 22f) { gl { r.startBattle() } }
+            button(c, 28 * dp, h - 82 * dp, w - 56 * dp, 52 * dp, if (r.made) "New random land" else "Find a new battlefield") { again() }
         } else if (u.sheep) button(c, w / 2 - 90 * dp, h - 110 * dp, 180 * dp, 68 * dp, "Boom now!", SUN, size = 24f) { gl { r.withGame { boomNow() } } }
         if (!u.mine) { release(); return }
         val gw = (w - 42 * dp) / 4; val thirdRow = if (Gun.entries.any { it.price > 0 && r.save.has(it) }) 18 * dp else 0f // once you own shop powers; rows get slimmer too
@@ -252,7 +257,7 @@ class Hud(context: Context, private val r: ArRenderer, private val gl: (() -> Un
                 val b = buttons.lastOrNull { it.box.contains(x, y) }
                 val s = if (u.stage == Stage.PLAY && u.mine) arrayOf(walk, aim).firstOrNull { it.id < 0 && hypot(x - it.c[0], y - it.c[1]) < STICK * dp } else null
                 if (b != null) b.tap() else if (s != null) { s.id = id; drag(s, x, y); if (s === aim && r.inside) { lookId = id; lookX = x; lookY = y } }
-                else if (u.stage == Stage.PLAY && r.inside) { if (lookId < 0) { lookId = id; lookX = x; lookY = y } } else if (u.stage == Stage.SCAN) gl { r.tapHill(x, y) }
+                else if (u.stage == Stage.PLAY && (r.inside || r.made)) { if (lookId < 0) { lookId = id; lookX = x; lookY = y } } else if (u.stage == Stage.SCAN) gl { r.tapHill(x, y) }
             }
             MotionEvent.ACTION_MOVE -> for (k in 0 until e.pointerCount) { if (e.getPointerId(k) == lookId) look(e.getX(k), e.getY(k)); for (s in arrayOf(walk, aim)) if (s.id == e.getPointerId(k)) drag(s, e.getX(k), e.getY(k)) }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> { if (id == lookId) lookId = -1; for (s in arrayOf(walk, aim)) if (s.id == id) { val ax = s.x; val ay = s.y; s.id = -1; s.x = 0f; s.y = 0f; if (s === aim) { if (r.inside) gl { r.letGo() } else gl { r.aim(ax, ay) } } } }

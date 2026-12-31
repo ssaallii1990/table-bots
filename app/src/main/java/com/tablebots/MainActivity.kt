@@ -82,17 +82,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        surface.onResume() // random lands need no camera, so drawing always runs
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             if (!cameraRefused) askCamera.launch(Manifest.permission.CAMERA)
             return
         }
         hud.problem = null
         if (session == null && !createSession()) return
-        try { session?.resume() } catch (e: Exception) { hud.problem = "The camera did not start. Close other camera apps and try again."; Log.e(TAG, "resume", e); return }
-        surface.onResume()
+        try { session?.resume(); renderer.session = session } catch (e: Exception) { hud.problem = "The camera did not start. Close other camera apps and try again."; Log.e(TAG, "resume", e) }
     }
 
-    override fun onPause() { super.onPause(); surface.onPause(); session?.pause() }
+    override fun onPause() { super.onPause(); surface.onPause(); renderer.session = null; session?.pause() }
 
     override fun onDestroy() { super.onDestroy(); renderer.session = null; session?.close(); session = null; pool.release() }
 
@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
                 lightEstimationMode = Config.LightEstimationMode.DISABLED
                 if (s.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) { depthMode = Config.DepthMode.AUTOMATIC; renderer.hasDepth = true }
             })
-            session = s; renderer.session = s
+            session = s
             return true
         } catch (e: UnavailableException) {
             hud.problem = "This phone needs Google Play Services for AR, and it is not available."; Log.e(TAG, "ARCore", e)
